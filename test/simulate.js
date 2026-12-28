@@ -20,7 +20,7 @@ function setup(hands, caps) {
 const play = (s, seat, cards, tone) => G.applyAction(s, { type: 'play', seat, cards, tone: tone || 'flat', text: '测试' });
 const step = (s, a) => G.applyAction(s, a);
 // 拆台后默认没人押注，直接翻牌
-const act = (s, seat, type) => { s = step(s, { type, seat }); while (s.phase === 'bet') s = step(s, { type: 'pass', seat: s.turn }); return s; };
+const act = (s, seat, type) => { s = step(s, { type, seat }); while (s.phase === 'bet' || s.phase === 'raise') s = step(s, { type: s.phase === 'bet' ? 'pass' : 'show', seat: s.turn }); return s; };
 const types = (s, i) => G.legalActions(s, i).map(a => a.type).sort().join();
 
 console.log('规则测试');
@@ -103,6 +103,33 @@ test('偷瞄看见假牌，任何难度都会拆；看见真牌会降低怀疑',
     const p = c => { s.peek = c == null ? null : { seat: 1, card: c }; return A.lieProb(G.viewFor(s, 1), t.mem[1], D.PERSONAS.bao).p; }; assert(p(0) < p(null)); assert.equal(p(7), 1);
   } });
 });
+test('嘴硬：牛皮 4 起、每局一次；硬刚翻倍；缩了付 V/4 且不翻牌；押注不翻倍', () => {
+  const at = (cards, V) => { const s = setup([[0, 1, 7, 8, 9]]); s.V = V - cards.length; return step(play(s, 0, cards), { type: 'challenge', seat: 1 }); };
+  assert.equal(at([0, 7], 3).phase, 'bet'); const s = at([0, 7], 5); assert.equal(s.phase, 'raise'); assert.equal(types(s, 0), 'raise,show'); assert.equal(types(s, 1), '');
+  assert.throws(() => step(s, { type: 'bet', seat: 0, side: 'fake' }), /嘴硬/); assert.throws(() => step(s, { type: 'raise', seat: 1 }), /轮到/);
+  assert.equal(step(s, { type: 'show', seat: 0 }).phase, 'bet');
+  const up = step(s, { type: 'raise', seat: 0, text: '翻倍' }); assert.equal(up.turn, 1); assert.equal(types(up, 1), 'fold,follow'); assert.equal(G.viewFor(up, 1).last.cards, undefined);
+  let f = step(up, { type: 'fold', seat: 1, text: '算了' }); assert.equal(f.phase, 'settle'); assert.deepEqual(f.caps, [22, 18, 20, 20, 20]); assert.equal(f.nextStarter, 1);
+  const res = f.log.find(e => e.data.ev === 'result'); assert(!('fake' in res.data) && !('cards' in res.data)); assert(/其实掺了 1 张/.test(f.log[f.log.length - 1].text));
+  let g = step(up, { type: 'follow', seat: 1, text: '跟' }); assert.equal(g.phase, 'bet'); g = step(g, { type: 'bet', seat: 2, side: 'fake' }); g = step(step(g, { type: 'pass', seat: 3 }), { type: 'pass', seat: 4 });
+  assert.deepEqual(g.caps, [10, 30, 22, 20, 20]);
+  g = step(step(at([0, 1], 5), { type: 'raise', seat: 0 }), { type: 'follow', seat: 1 }); while (g.phase === 'bet') g = step(g, { type: 'pass', seat: g.turn }); assert.deepEqual(g.caps, [26, 14, 20, 20, 20]);
+  f = step(f, { type: 'next' }); f.turn = 0; f.V = 6; f = step(play(f, 0, [f.hands[0][0]]), { type: 'challenge', seat: 1 }); assert.equal(f.phase, 'bet');
+});
+test('嘴硬之后：偷瞄见过假牌的 AI 必定硬刚；参谋每次给同样的建议', () => {
+  ['easy', 'normal', 'hard'].forEach(difficulty => { for (let i = 0; i < 20; i++) {
+    let s = setup([[0, 7, 8, 9, 10]]); s.V = 6; s = step(play(s, 0, [0, 7]), { type: 'peek', seat: 1 }); s.peek.card = 7;
+    s = step(step(s, { type: 'challenge', seat: 1 }), { type: 'raise', seat: 0 }); const t = A.createTable({ seed: i, difficulty });
+    assert.equal(A.decideFor(s, t, 1).action.type, 'follow'); assert.deepEqual(A.advise(s, t, 1), A.advise(s, t, 1));
+  } });
+});
+test('街坊传言：约四分之一的人反着来；公开记录能把反着来的人认出来', () => {
+  let odd = 0, n = 0; for (let i = 0; i < 400; i++) A.createTable({ seed: 'r' + i }).mem.forEach(m => { n++; if (m.flipped) odd++; }); assert(odd / n > 0.2 && odd / n < 0.3);
+  D.SEAT_ORDER.forEach(id => {
+    const r = D.rumorOf(id), c = t => D.TONES.map(x => x === t ? 5 : 0); assert.notEqual(r.lie, r.real);
+    assert(Math.abs(A.flipProb(id, { T: c(), F: c() }) - D.FLIP) < 1e-9); assert(A.flipProb(id, { T: c(r.lie), F: c(r.real) }) > 0.6); assert(A.flipProb(id, { T: c(r.real), F: c(r.lie) }) < 0.12);
+  });
+});
 test('大碗：每手至少 2 张，只剩 1 张时除外', () => {
   let s = setup([[0, 1, 2, 3, 4]]); s.twist = { id: 'big' }; assert.throws(() => play(s, 0, [0]), /至少打 2 张/); play(s, 0, [0, 1]);
   s.hands[0] = [0]; assert.equal(G.legalActions(s, 0)[0].min, 1); play(s, 0, [0]);
@@ -120,7 +147,7 @@ test('徽章：观战不发；只算 kk 亲自打的；转折取单段变化最�
   let s = setup([[0, 7, 8, 9, 10]]); s.V = 11; s.options.rounds = 1; s = step(s, { type: 'seat', seat: 1, human: true });
   s = step(play(s, 0, [0, 7]), { type: 'peek', seat: 1 }); s = step(act(s, 1, 'challenge'), { type: 'next' });
   assert.deepEqual(B.earned(s, 'hard'), ['first', 'king', 'whale', 'peek', 'master']); assert.deepEqual(B.turning(s), { round: 1, seat: 0, d: -13, from: 1, to: 5 });
-  s = JSON.parse(JSON.stringify(s)); s.history[0].human = -1; assert.deepEqual(B.earned(s, 'normal'), ['first', 'king']); s.seats[1].human = false; assert.deepEqual(B.earned(s, 'hard'), []);
+  s = JSON.parse(JSON.stringify(s)); s.history[0].human = -1; assert.deepEqual(B.earned(s, 'normal'), ['first', 'king']); s.history[0].human = 1; Object.assign(s.history[0].result, { peeked: false, raise: 'follow' }); assert(B.earned(s, 'normal').includes('steel')); s.seats[1].human = false; assert.deepEqual(B.earned(s, 'hard'), []);
 });
 test('换人不改写往事；kk 的习惯跟着 kk，不和原来的 AI 混', () => {
   let s = setup([[0, 7, 8, 9, 10]]); s = play(s, 0, [0]); s = step(s, { type: 'seat', seat: 1, human: true });
@@ -149,7 +176,7 @@ test('公平性：调换隐藏牌，视图与 AI 决策都不变', () => {
   for (let seed = 1; seed <= 25; seed++) {
     let s = G.createGame({ seed }); const t = A.createTable({ seed, difficulty: seed % 2 ? 'normal' : 'hard' });
     for (let n = 0; n < 60 && !G.isOver(s); n++) {
-      if (s.phase === 'act' || s.phase === 'bet') {
+      if (s.turn >= 0) {
         const me = s.turn, o = JSON.parse(JSON.stringify(s)), x = (me + 1) % 5, y = (me + 2) % 5;
         [o.hands[x], o.rest] = [o.rest.slice(0, o.hands[x].length), o.rest.slice(o.hands[x].length).concat(o.hands[x])];
         const p = o.plays.filter(q => q.seat !== me).pop();
@@ -212,18 +239,19 @@ function simulate(seed, opt) {
 }
 
 console.log('整局模拟');
-const S = { act: 0, seg: 0, V: 0, win: 0, lose: 0, perfect: 0, plays: 0, fake: 0, toast: 0, wins: [0, 0, 0, 0, 0], maxSteps: 0 };
+const S = { act: 0, seg: 0, V: 0, win: 0, lose: 0, perfect: 0, fold: 0, plays: 0, fake: 0, toast: 0, wins: [0, 0, 0, 0, 0], maxSteps: 0, raises: 0 };
 const t0 = Date.now();
 for (let i = 0; i < GAMES; i++) {
   const { s, steps } = simulate(i + 1); S.maxSteps = Math.max(S.maxSteps, steps);
-  S.act += s.log.filter(e => e.kind === 'action').length; S.toast += s.stats.reduce((a, x) => a + x.toasts, 0);
-  s.history.forEach(h => { S.seg++; S.V += h.result.V; S[{ bust: 'win', solid: 'lose', perfect: 'perfect' }[h.result.kind]]++; h.plays.forEach(p => { S.plays++; if (!p.cards.every(c => real(c, h.topic))) S.fake++; }); });
+  S.raises += s.stats.reduce((a, x) => a + x.raises, 0); S.act += s.log.filter(e => e.kind === 'action').length; S.toast += s.stats.reduce((a, x) => a + x.toasts, 0);
+  s.history.forEach(h => { S.seg++; S.V += h.result.V; S[{ bust: 'win', solid: 'lose', perfect: 'perfect', fold: 'fold' }[h.result.kind]]++; h.plays.forEach(p => { S.plays++; if (!p.cards.every(c => real(c, h.topic))) S.fake++; }); });
   G.isOver(s).winners.forEach(w => S.wins[w]++);
 }
 const pc = x => (x * 100).toFixed(1) + '%', stat = { act: S.act / S.seg, hit: S.win / (S.win + S.lose), fake: S.fake / S.plays, wins: S.wins.map(w => w / GAMES) };
 console.log('  ' + GAMES + ' 局全 AI 全部正常终局，最长 ' + S.maxSteps + ' 步，平均每局 ' + ((Date.now() - t0) / GAMES).toFixed(1) + ' ms');
 console.log('  每段行动 ' + stat.act.toFixed(2) + '（目标 4～9）  平均牛皮 ' + (S.V / S.seg).toFixed(2) + '  敬酒/段 ' + (S.toast / S.seg).toFixed(2));
 console.log('  拆台命中 ' + pc(stat.hit) + '（目标 35～60%）  假话率 ' + pc(stat.fake) + '（目标 20～45%）  圆满率 ' + pc(S.perfect / S.seg));
+console.log('  嘴硬/局 ' + (S.raises / GAMES).toFixed(2) + '，缩了的段 ' + pc(S.fold / S.seg));
 console.log('  胜率 ' + D.SEAT_ORDER.map((p, i) => D.PERSONAS[p].name + ' ' + pc(stat.wins[i])).join('  ') + '（目标 12～28%）');
 if (GAMES >= 500) {
   assert(stat.act >= 4 && stat.act <= 9); assert(stat.hit >= 0.35 && stat.hit <= 0.6); assert(stat.fake >= 0.2 && stat.fake <= 0.45);
@@ -238,10 +266,19 @@ if (GAMES >= 500) {
     while (!G.isOver(s)) s = step(s, A.nextStep(s, t).action);
     const w = G.isOver(s).winners; n++; if (w.includes(h)) win += 1 / w.length;
   }
-  for (let i = 0; i < M; i++) simulate('hh' + i, { difficulty: 'hard' }).s.history.forEach(h => { if (h.result.kind !== 'perfect') { call++; if (h.result.kind === 'bust') bust++; } });
+  for (let i = 0; i < M; i++) simulate('hh' + i, { difficulty: 'hard' }).s.history.forEach(h => { if (h.result.cards) { call++; if (h.result.kind === 'bust') bust++; } });
   console.log('  高手对四个普通：胜率 ' + pc(win / n) + '（' + n + ' 局）；全高手桌拆台命中 ' + pc(bust / call));
   assert(win / n > 0.3, '高手不够强'); assert(bust / call > 0.25 && bust / call < 0.65, '高手桌失衡');
   passed++; console.log('  ✓ 难度梯度有效');
+}
+{
+  // AI 自己估的“这手是假的”概率，要和实际差不多：每一档至少 60 个样本，偏差不超过 0.2
+  ['normal', 'hard'].forEach(difficulty => {
+    const b = [0, 1, 2, 3, 4].map(() => [0, 0, 0]);
+    for (let i = 0; i < 40; i++) { let s = G.createGame({ seed: 'cal' + i }); const t = A.createTable({ seed: 'cal' + i, difficulty }); while (!G.isOver(s)) { const r = A.nextStep(s, t); if (s.phase === 'bet' || s.phase === 'answer') { const x = b[Math.min(4, Math.floor(r.p * 5))]; x[0]++; x[1] += r.p; if (s.last.cards.some(c => !real(c, s.topic))) x[2]++; } s = step(s, r.action); } }
+    const rows = b.filter(x => x[0] >= 60); console.log('  ' + (difficulty === 'hard' ? '高手' : '普通') + '估假 → 实际：' + rows.map(x => pc(x[1] / x[0]) + ' → ' + pc(x[2] / x[0])).join('，'));
+    assert(rows.length >= 2); rows.forEach(x => assert(Math.abs(x[1] - x[2]) / x[0] < 0.2, '估计失准'));
+  }); passed++; console.log('  ✓ AI 不会盲目自信');
 }
 test('同种子两次模拟的行动序列完全一致', () => { for (let i = 1; i <= 10; i++) assert.deepEqual(simulate(i).actions, simulate(i).actions); });
 test('kk 坐每个座位各 10 局；中途接管再离席各 5 局', () => { for (let h = 0; h < 5; h++) { for (let i = 0; i < 10; i++) simulate(500 + i, { human: h }); for (let i = 0; i < 5; i++) simulate(700 + i, { swap: h }); } });

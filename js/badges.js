@@ -13,6 +13,8 @@
     ['clean', '滴水不漏', '一局出手 8 次以上，一次没被拆穿'],
     ['peek', '眼见为实', '偷瞄之后拆对'],
     ['nose', '押宝鼻', '一局押中 4 次，一次没押错'],
+    ['bluff', '全靠嗓门', '拿着假牌嘴硬，把对方吓缩了'],
+    ['steel', '头铁', '对方嘴硬，你硬刚赢了'],
     ['comeback', '压轴翻盘', '最后一段之前不是第一，最后当上吹牛王'],
     ['master', '虎口拔牙', '在高手桌当上吹牛王']
   ].map(([id, name, how]) => ({ id, name, how }));
@@ -26,11 +28,13 @@
       h.plays.forEach(p => {
         if (!p.human) return; n.plays++;
         const fake = p.cards.some(c => !G.isTrue(c, h.topic));
-        if (fake && p.vBefore + p.k >= 10 && !(p === last && r.kind === 'bust')) got.add('poker');
+        if (fake && p.vBefore + p.k >= 10 && !(p === last && (r.kind === 'bust' || r.kind === 'fold'))) got.add('poker');
       });
       if (last.human && r.kind === 'bust') n.bust++;
       if (last.human && r.kind === 'perfect') got.add('finale');
+      if (last.human && r.kind === 'fold' && r.fake) got.add('bluff');
       if (kk < 0) return;
+      if (r.caller === kk && r.raise === 'follow' && r.kind === 'bust') got.add('steel');
       if (r.caller === kk && r.kind === 'bust') { n.call++; if (r.V >= 12) got.add('whale'); if (r.peeked) got.add('peek'); }
       (r.bets || []).forEach(b => { if (b.seat === kk) n[b.win ? 'hit' : 'miss']++; });
     });

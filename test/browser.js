@@ -9,7 +9,7 @@ const page = 'file://' + path.resolve(__dirname, '../index.html');
 const chrome = spawn(bin, ['--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + dir, 'about:blank'], { stdio: 'ignore' });
 
 (async () => {
-  const f = path.join(dir, 'DevToolsActivePort'); for (let i = 0; i < 150 && !(fs.existsSync(f) && fs.readFileSync(f, 'utf8').includes('\n')); i++) await sleep(100);
+  const f = path.join(dir, 'DevToolsActivePort'); for (let i = 0; i < 600 && !(fs.existsSync(f) && fs.readFileSync(f, 'utf8').includes('\n')); i++) await sleep(100);
   const port = fs.readFileSync(f, 'utf8').split('\n')[0], tab = (await (await fetch('http://127.0.0.1:' + port + '/json')).json()).find(t => t.type === 'page');
   const ws = new WebSocket(tab.webSocketDebuggerUrl), wait = {}, errors = []; let id = 0; await new Promise(r => { ws.onopen = r; });
   ws.onmessage = m => {
@@ -52,6 +52,10 @@ const chrome = spawn(bin, ['--headless=new', '--no-sandbox', '--disable-gpu', '-
       assert.equal(await js(`document.getElementById('panel').textContent.includes('押')`), true);
       if (!did.bet) { await fits('押注'); await shot('bet-360'); } did.bet = (did.bet || 0) + 1; await key(did.bet % 3 ? (did.bet % 2 ? 'j' : 'z') : 'x'); continue;
     }
+    if (st.phase === 'raise' || st.phase === 'answer') {
+      assert.match(await js("document.getElementById('panel').textContent"), st.phase === 'raise' ? /嘴硬[^]*让他翻/ : /硬刚[^]*缩了/);
+      if (!did[st.phase]) { await fits(st.phase); await shot(st.phase + '-360'); } did[st.phase] = (did[st.phase] || 0) + 1; await key(did[st.phase] % 2 ? 'y' : 'x'); continue;
+    }
     if (st.types.includes('peek') && !did.peek) { await key('p'); did.peek = 1; assert.match(await js("document.querySelector('.advice').textContent"), /瞄到/); assert.match(await js("document.getElementById('stream').lastElementChild.textContent"), /仅你可见/); await fits('偷瞄'); await shot('peek-360'); continue; }
     if (!did.advise) { await key('h'); assert.match(await js("document.querySelector('.advice').textContent"), /建议/); await fits('参谋'); await shot('advise-360'); did.advise = 1; }
     if (n % 4 === 3) { await click('替我决定'); continue; }
@@ -61,7 +65,20 @@ const chrome = spawn(bin, ['--headless=new', '--no-sandbox', '--disable-gpu', '-
     } else await key('c');
   }
   assert(await js(`${S}.ended`)); assert(resumed && did.bet && did.gate && did.peek); assert(await js("Object.keys(JSON.parse(localStorage.getItem('chuiniu-v1')).badges).includes('first')")); await fits('终局'); await shot('end-360');
-  assert.equal(await js("localStorage.getItem('chuiniu-save-v3')"), null); console.log('  ✓ kk 打完整局：押注 ' + did.bet + ' 次、参谋、偷瞄、快捷键、徽章、结账');
+  assert.equal(await js("localStorage.getItem('chuiniu-save-v4')"), null); console.log('  ✓ kk 打完整局：押注 ' + did.bet + ' 次、参谋、偷瞄、快捷键、徽章、结账');
+
+  // 2b. 被拆台时嘴硬、别人嘴硬时硬刚或缩了：摆好局面，两边的按钮都点一遍
+  const duel = (seat, side, k) => js(`(() => { const G = ChuiNiu.game, s = ${S}; let g = JSON.parse(JSON.stringify(G.createGame({ seed: 'duel' }))); g.V = 6; g.turn = g.starter = 0; g.seats[${seat}].human = true; g.seats[${seat}].name = 'kk';
+    g = G.applyAction(g, { type: 'play', seat: 0, cards: g.hands[0].slice(0, 2), tone: 'oath', text: '我对天发誓句句是真' }); g = G.applyAction(g, { type: 'challenge', seat: 1, text: '我不信，翻开看看' }); if (${seat}) g = G.applyAction(g, { type: 'raise', seat: 0, text: '你敢翻我就敢加倍' });
+    clearTimeout(s.timer); Object.assign(s, { g, show: g, t: ChuiNiu.ai.createTable({ seed: 'duel' }), queue: [], info: {}, ui: null, gate: false, ended: false, paused: false }); document.getElementById('btnSound').click(); document.getElementById('btnPause').click(); document.getElementById('btnPause').click(); })()`);
+  await load(); await begin(-1, 'duel'); await speed(4);
+  for (const [seat, k, want] of [[0, 'y', 'raise'], [0, 'x', null], [1, 'y', 'follow'], [1, 'x', 'fold']]) {
+    await duel(seat); await until(`document.querySelectorAll('#panel .acts button').length === 2`, '嘴硬面板'); await fits('嘴硬面板'); if (k === 'y') await shot(seat ? 'answer-360' : 'raise-360');
+    if (k === 'y') await key('h'); await key(k);
+    assert.equal(await js(want ? `${S}.g.log.some(e => e.data.ev === '${want}')` : `${S}.g.phase !== 'raise' && !${S}.g.raise`), true, '嘴硬 ' + seat + k);
+    if (want === 'fold') { await until(`document.querySelector('.ev.result.fold')`, '缩了的结算'); await until(`${S}.gate`, '下一段按钮'); await shot('fold-360'); }
+  }
+  console.log('  ✓ 嘴硬、让他翻、硬刚、缩了，四个按钮都能走通');
 
   // 3. 翻牌前盘面不泄露结果；电脑布局
   await size(1280, 800); await load(); await begin(2, 'desk'); await speed(0);

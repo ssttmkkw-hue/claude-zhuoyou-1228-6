@@ -18,8 +18,8 @@
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* 忽略 */ } };
 
   /* ---------- 续局：离开页面时存下整局，下次可以接着打 ---------- */
-  const SAVE = 'chuiniu-save-v3';
-  try { localStorage.removeItem('chuiniu-save-v2'); } catch (e) { /* 旧规则的存档接不上，清掉 */ }
+  const SAVE = 'chuiniu-save-v4';
+  try { ['v2', 'v3'].forEach(v => localStorage.removeItem('chuiniu-save-' + v)); } catch (e) { /* 旧规则的存档接不上，清掉 */ }
   function saveGame() {
     if (!S.g) return;
     try {
@@ -42,7 +42,7 @@
   }
   const SOUNDS = {
     play: () => tone(300, 420, 0, 0.09, 0.05), toast: () => { tone(1900, 1850, 0, 0.35, 0.05); tone(2500, 2450, 0.05, 0.4, 0.04); },
-    challenge: () => { tone(180, 120, 0, 0.18, 0.12, 'triangle'); tone(180, 110, 0.2, 0.2, 0.12, 'triangle'); }, peek: () => { tone(700, 1100, 0, 0.1, 0.04); tone(1100, 700, 0.14, 0.1, 0.03); }, bet: () => tone(900, 700, 0, 0.06, 0.05, 'triangle'),
+    challenge: () => { tone(180, 120, 0, 0.18, 0.12, 'triangle'); tone(180, 110, 0.2, 0.2, 0.12, 'triangle'); }, peek: () => { tone(700, 1100, 0, 0.1, 0.04); tone(1100, 700, 0.14, 0.1, 0.03); }, raise: () => { tone(110, 60, 0, 0.22, 0.2, 'triangle'); tone(1500, 1200, 0.06, 0.2, 0.03); }, follow: () => { tone(110, 60, 0, 0.18, 0.2, 'triangle'); tone(130, 60, 0.16, 0.25, 0.2, 'triangle'); }, fold: () => tone(420, 180, 0, 0.4, 0.06), bet: () => tone(900, 700, 0, 0.06, 0.05, 'triangle'),
     bust: () => { const n = ac.createBuffer(1, ac.sampleRate * 0.2, ac.sampleRate), a = n.getChannelData(0); for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 4); const b = ac.createBufferSource(), g = ac.createGain(); g.gain.value = 0.25; b.buffer = n; b.connect(g); g.connect(ac.destination); b.start(); tone(500, 90, 0.05, 0.4, 0.08, 'sawtooth'); },
     solid: () => [523, 659, 784].forEach((f, i) => tone(f, f, i * 0.09, 0.25, 0.06)), over: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, i * 0.13, 0.4, 0.07)),
     turn: () => { tone(660, 660, 0, 0.12, 0.05); tone(880, 880, 0.12, 0.18, 0.05); }
@@ -94,9 +94,10 @@
     // 牌局已结算、但翻牌那一条还没播到时，盘面不能提前泄露结果
     const was = S.show.caps;
     if (S.g.phase !== 'settle' || e.data.ev === 'result' || S.show.phase === 'settle') S.show = S.g;
-    else S.show = Object.assign({}, S.show, { bets: S.g.bets, caller: S.g.caller, turn: -1 });
+    else S.show = Object.assign({}, S.show, { bets: S.g.bets, caller: S.g.caller, raise: S.g.raise, turn: -1 });
     S.delta = S.show.caps.map((c, i) => c - was[i]);
-    sound(e.data.ev === 'result' ? (e.data.kind === 'bust' ? 'bust' : 'solid') : e.data.ev);
+    sound(e.data.ev === 'result' ? (e.data.kind === 'bust' ? 'bust' : e.data.kind === 'fold' ? '' : 'solid') : e.data.ev);
+    if (e.data.ev === 'raise' || e.data.ev === 'follow') { const c = $('center').classList; c.remove('slam'); void $('center').offsetWidth; c.add('slam'); }
     appendEvent(e); balloon(e); renderBoard(); showPanel();
     if (e.data.ev === 'over') finish();
   }
@@ -153,11 +154,11 @@
     b.setAttribute('aria-label', '牛皮值 ' + V); $('vnum').textContent = V;
     $('roundTxt').textContent = '第 ' + s.round + '/' + s.options.rounds + ' 段'; $('topicTxt').textContent = '话题：' + D.TOPIC_NAME[s.topic];
     const tw = $('twistTxt'); tw.hidden = !s.twist; if (s.twist) { tw.textContent = D.TWISTS[s.twist.id].name + (s.twist.id === 'double' ? ' ×2' : s.twist.id === 'ban' ? '：' + D.TONE_NAME[s.twist.tone] : ''); tw.title = D.TWISTS[s.twist.id].text.replace('{语气}', D.TONE_NAME[s.twist.tone] || ''); }
-    status(s.phase === 'over' ? '打烊了' : s.phase === 'settle' ? '酒后真言' : s.turn < 0 ? (s.caller < 0 ? '服气了' : '马上翻牌') : s.phase === 'bet' ? (s.turn === h ? '你押不押？' : '翻牌前押注') : s.turn === h ? '轮到你了' : '等' + s.seats[s.turn].name + '开口');
+    status(s.phase === 'over' ? '打烊了' : s.phase === 'settle' ? '酒后真言' : s.turn < 0 ? (s.caller < 0 ? '服气了' : '马上翻牌') : s.phase === 'raise' ? (s.turn === h ? '你被拆台了！' : s.seats[s.turn].name + '嘴硬吗？') : s.phase === 'answer' ? (s.turn === h ? '硬刚还是缩？' : s.seats[s.turn].name + '敢跟吗？') : s.phase === 'bet' ? (s.turn === h ? '你押不押？' : '翻牌前押注') : s.turn === h ? '轮到你了' : '等' + s.seats[s.turn].name + '开口');
     const box = $('seats'), had = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.seat : null; box.replaceChildren();
     s.seats.forEach((x, i) => {
       const p = D.PERSONAS[x.persona], q = btn('', 'seat', () => seatClick(i)); q.dataset.seat = i;
-      if ((s.phase === 'act' || s.phase === 'bet') && s.turn === i) q.classList.add('turn');
+      if (s.phase !== 'over' && s.turn === i) q.classList.add('turn');
       else if (s.last && s.last.seat === i && s.phase !== 'over') q.classList.add('last');
       if (x.human) q.classList.add('me');
       const ang = Math.PI / 2 + ((i - (h < 0 ? 2 : h) + 5) % 5) * Math.PI * 2 / 5;
@@ -168,7 +169,8 @@
       } else q.append(el('span', 'sub', '手牌 ' + s.hands[i].length + (s.toasted[i] ? '·敬过' : '')));
       const lp = s.phase !== 'over' && s.plays.filter(x => x.seat === i).pop(); if (lp) q.append(el('span', 'move' + (s.last && lp.logId === s.last.logId ? ' now' : ''), D.TONE_NAME[lp.tone] + ' ' + lp.k + ' 张'));
       const bet = s.phase === 'bet' && s.bets[i], dv = S.delta && S.delta[i];
-      if (s.phase === 'bet' && s.caller === i) q.append(el('span', 'chip call', '拆台'));
+      if (LIVE.includes(s.phase) && s.caller === i) q.append(el('span', 'chip call', s.raise && s.raise.answer === 'follow' ? '硬刚 ×2' : '拆台'));
+      if (LIVE.includes(s.phase) && s.raise && s.raise.seat === i) q.append(el('span', 'chip call', '嘴硬'));
       if (bet) q.append(el('span', 'chip ' + (bet.side === 'fake' ? 'no' : 'yes'), bet.side === 'fake' ? '押假' : '押真'));
       if (dv) q.append(el('span', 'delta ' + (dv > 0 ? 'up' : 'down'), (dv > 0 ? '+' : '−') + Math.abs(dv)));
       q.setAttribute('aria-label', x.name + '，' + p.role + '，瓶盖 ' + s.caps[i] + '，手牌 ' + s.hands[i].length + ' 张' + (x.human ? '，点击离席' : '，点击接管'));
@@ -186,6 +188,7 @@
 
   /* ---------- 故事流 ---------- */
   const cardEl = (c, topic, tag) => { const k = D.CARDS[c], n = el(tag || 'span', 'card'); add(n, el('b', '', k.topic === 'wild' ? '亲历' : D.TOPIC_NAME[k.topic]), el('span', '', k.topic === 'wild' ? '永远算真' : k.name)); if (topic) n.classList.add(G.isTrue(c, topic) ? 'true' : 'false'); return n; };
+  const LIVE = ['raise', 'answer', 'bet'];   // 拆台之后、翻牌之前
   const truth = (cards, topic) => { const f = cards.filter(c => !G.isTrue(c, topic)).length; return el('span', 'tag ' + (f ? 'no' : 'yes'), f ? '假 ' + f + ' 张' : '全真'); };
   const cardNames = cards => cards.map(c => D.TOPIC_NAME[D.CARDS[c].topic]).join('、');
   function findPlay(e) {
@@ -211,7 +214,7 @@
       return add(n, el('h3', '', '酒后真言'), ul, el('p', '', h.ending), storyEl(h));
     }
     if (e.seat < 0) return el('div', 'ev sys', e.text);
-    const p = P(e.seat), aside = e.kind === 'say' || e.kind === 'bet' || e.kind === 'peek', n = el('div', 'ev talk' + (aside ? ' aside' : d.ev === 'challenge' ? ' call' : ''));
+    const p = P(e.seat), aside = e.kind === 'say' || e.kind === 'bet' || e.kind === 'peek', n = el('div', 'ev talk' + (aside ? ' aside' : d.ev === 'challenge' || e.kind === 'duel' ? ' call' : ''));
     const body = el('div'), who = el('div', 'who'); who.append(el('b', '', nameOf(e)));
     if (d.ev === 'play') {
       add(who, el('span', 'tag', D.TONE_NAME[d.tone]), el('span', 'tag k', d.k + ' 张'));
@@ -228,6 +231,7 @@
     }
     if (d.ev === 'bet') who.append(el('span', 'tag ' + (d.side === 'fake' ? 'no' : 'yes'), (d.side === 'fake' ? '押假 ' : '押真 ') + d.stake + ' 枚'));
     if (d.ev === 'challenge') who.append(el('span', 'tag call', '拆台'));
+    if (e.kind === 'duel') who.append(el('span', 'tag call', { raise: '嘴硬：输赢翻倍', follow: '硬刚', fold: '缩了，付 ' + d.cost }[d.ev]));
     if (d.ev === 'concede') who.append(el('span', 'tag', '认了'));
     add(body, who, el('div', 'line', '「' + e.text + '」'));
     const inf = S.info[e.id];
@@ -261,12 +265,25 @@
     const said = s.plays.filter(p => p.seat !== h).reduce((a, p) => a + p.k, 0);
     return '真牌共 11 张：你有 ' + n + '，外面 ' + (11 - n) + (said ? '；别人号称已打 ' + said + (said > 11 - n ? '，肯定有人在编！' : '') : '');
   }
+  /* 口气：把街坊传言和今晚已公开的记录放在一起，帮 kk 判断上一手 */
+  function toneTip(s, h) {
+    const l = s.last; if (!l || l.seat === h) return '';
+    const id = s.seats[l.seat].persona, r = D.rumorOf(id), c = toneStats(s.history, s.seats)[l.seat], n = c[l.tone], nm = s.seats[l.seat].name;
+    return nm + '这次用「' + D.TONE_NAME[l.tone] + '」：传言' + (l.tone === r.lie ? '说假话时爱用' : l.tone === r.real ? '说真话时爱用' : '没提过') + (n[0] + n[1] ? '，今晚公开过真 ' + n[0] + ' 假 ' + n[1] : '，今晚还没露过底') + (MOOD(flipOf(c, id)) ? '；' + MOOD(flipOf(c, id)) : '') + '。';
+  }
+  const flipOf = (c, id) => A.flipProb(id, { T: D.TONES.map(t => c[t][0]), F: D.TONES.map(t => c[t][1]) });
+  const MOOD = q => q >= 0.6 ? '看着像反着来' : q <= 0.12 ? '和传言对得上' : '';
+  function raiseTip(s) {
+    const x = s.history.filter(h => h.result.raise), f = x.filter(h => h.result.fake).length;
+    return x.length ? '今晚嘴硬过 ' + x.length + ' 次，' + (f ? '其中 ' + f + ' 次是虚的。' : '全是真货。') : '今晚还没人嘴硬过。';
+  }
+  const LABEL = { play: '接着吹', challenge: '拆台', toast: '敬一杯', concede: '认了', peek: '偷瞄', pass: '不押', raise: '嘴硬', show: '让他翻', follow: '硬刚', fold: '缩了' };
   function showPanel() {
     const box = $('panel'), h = human(), s = S.show;
     $('center').classList.remove('saying');
     if (h < 0 || over()) { box.hidden = true; return; }
     box.hidden = false; box.replaceChildren();
-    const mine = !S.queue.length && (S.g.phase === 'act' || S.g.phase === 'bet') && S.g.turn === h;
+    const mine = !S.queue.length && S.g.turn === h;
     if (!mine) S.ui = null; else if (!S.ui) S.ui = { sel: [], step: 1, tone: G.tonesOf(S.g)[0], tip: peekTip(h), lines: null, pick: 0, custom: '' };
     const u = S.ui, tip = el('div', 'tip');
     if (mine && S.rung !== S.g.log.length) { S.rung = S.g.log.length; sound('turn'); }
@@ -276,10 +293,10 @@
     }
     if (mine && u.step === 2) return sayPanel(box, u, h);
     const legal = {}; if (mine) G.legalActions(S.g, h).forEach(a => { legal[a.type] = a; });
-    const betting = !!legal.bet, l = S.g.last;
-    add(tip, el('span', '', betting ? S.g.seats[S.g.caller].name + '拆了' + S.g.seats[l.seat].name + '的台（' + D.TONE_NAME[l.tone] + '，' + l.k + ' 张）。翻牌前要不要押一注？' : !mine ? (s.phase === 'act' ? '听着呢，注意口气。' : s.phase === 'bet' ? '有人拆台了，马上翻牌。' : '翻牌结算中。') : legal.concede ? '对方手牌打光了：拆台，或者认了。' : !legal.challenge ? '你来吹：选 ' + legal.play.min + '～' + legal.play.max + ' 张牌。' : (legal.play.min > 1 ? '大碗：这段每手至少 2 张。' : '选牌接着吹，或者拆台、敬酒。')));
+    const betting = !!legal.bet, l = S.g.last, duel = !!(legal.raise || legal.follow), bad = l ? l.cards.filter(c => !G.isTrue(c, S.g.topic)).length : 0, nm = i => S.g.seats[i].name;
+    add(tip, el('span', '', legal.raise ? nm(S.g.caller) + '拆了你的台！你这手' + (bad ? '掺了 ' + bad + ' 张假的' : '全是真的') + '。要不要嘴硬，把输赢翻倍？' : legal.follow ? nm(l.seat) + '拍了桌子，要把输赢翻倍。跟不跟？' : betting ? (S.g.raise ? '硬刚上了，输赢翻倍！' : '') + S.g.seats[S.g.caller].name + '拆了' + S.g.seats[l.seat].name + '的台（' + D.TONE_NAME[l.tone] + '，' + l.k + ' 张）。翻牌前要不要押一注？' : !mine ? (s.phase === 'act' ? '听着呢，注意口气。' : LIVE.includes(s.phase) ? '有人拆台了，看他们怎么收场。' : '翻牌结算中。') : legal.concede ? '对方手牌打光了：拆台，或者认了。' : !legal.challenge ? '你来吹：选 ' + legal.play.min + '～' + legal.play.max + ' 张牌。' : (legal.play.min > 1 ? '大碗：这段每手至少 2 张。' : '选牌接着吹，或者拆台、敬酒。')));
     if (mine) {
-      const b = btn('参谋', 'btn', () => { const r = A.advise(S.g, S.t, h), a = r.action; u.tip = '参谋：建议' + ({ play: '接着吹', challenge: '拆台', toast: '敬一杯', concede: '认了', peek: '偷瞄', bet: a.side === 'fake' ? '押假' : '押真', pass: '不押' })[a.type] + '。' + r.reason; if (a.type === 'play') { u.sel = a.cards.slice(); if (r.tone) { u.tone = r.tone; u.lines = null; } } showPanel(); });
+      const b = btn('参谋', 'btn', () => { const r = A.advise(S.g, S.t, h), a = r.action; u.tip = '参谋：建议' + (a.type === 'bet' ? (a.side === 'fake' ? '押假' : '押真') : LABEL[a.type]) + '。' + r.reason; if (a.type === 'play') { u.sel = a.cards.slice(); if (r.tone) { u.tone = r.tone; u.lines = null; } } showPanel(); });
       b.dataset.key = 'H'; tip.append(b);
     }
     if (mine) tip.append(btn('替我决定', 'btn', () => { const r = A.decideFor(S.g, S.t, h); humanAct(r.action, r); }));
@@ -295,10 +312,17 @@
       }
       hand.append(n);
     });
-    add(box, tip, u && u.tip ? el('p', 'advice', u.tip) : null, mine && !betting ? el('p', 'count', countTip(S.g, h)) : null, hand);
+    add(box, tip, u && u.tip ? el('p', 'advice', u.tip) : null, mine && !u.tip && !betting && !duel ? el('p', 'count', countTip(S.g, h)) : null, mine && !u.tip && (legal.challenge || betting || legal.follow) ? el('p', 'count tone', toneTip(S.g, h)) : null, mine && !u.tip && duel ? el('p', 'count', raiseTip(S.g) + (legal.raise ? '嘴硬一局只有一次。' : '')) : null, hand);
     if (!mine) return;
     const acts = el('div', 'acts'), b2 = (t, sub, cls, on, fn) => { const b = btn(t, 'btn ' + cls, fn); b.append(el('small', '', sub)); b.disabled = !on; return b; };
     const key = (b, k) => { b.dataset.key = k; return b; };
+    if (duel) {
+      const go = (type, target) => () => { if (type === 'show') return humanAct({ type, seat: h }); const o = T.line(type, '_', '', { 目标: nm(target) }, G.viewFor(S.g, h), h, Math.random); humanAct({ type, seat: h, text: o.text, tpl: o.tpl }); };
+      acts.classList.add('two');
+      if (legal.raise) add(acts, key(b2('嘴硬', '跟了' + (bad ? '赔 ' + legal.raise.lose : '赢 ' + legal.raise.win) + '，缩了得 ' + legal.raise.scare, 'hot', true, go('raise', S.g.caller)), 'Y'), key(b2('让他翻', bad ? '认赔 ' + legal.show.lose : '稳赢 ' + legal.show.win, '', true, go('show')), 'X'));
+      else add(acts, key(b2('硬刚', '赢 ' + legal.follow.win + ' 赔 ' + legal.follow.lose, 'hot', true, go('follow', l.seat)), 'Y'), key(b2('缩了', '付 ' + legal.fold.cost + '，不翻牌', '', true, go('fold', l.seat)), 'X'));
+      box.append(acts); return;
+    }
     if (betting) {
       const wager = side => () => { const o = T.line('bet_' + side, '_', '', {}, G.viewFor(S.g, h), h, Math.random); humanAct({ type: 'bet', seat: h, side, text: o.text, tpl: o.tpl }); }, n = legal.bet.stake;
       add(acts, key(b2('押真', '猜对赢 ' + n + '，猜错赔 ' + n, '', true, wager('true')), 'Z'), key(b2('押假', '猜对赢 ' + n + '，猜错赔 ' + n, '', true, wager('fake')), 'J'), key(b2('不押', '只看热闹', '', true, () => humanAct({ type: 'pass', seat: h })), 'X'));
@@ -376,14 +400,14 @@
   function buildNotes() {
     ['notes', 'notes2'].forEach(id => {
       const box = $(id); box.replaceChildren();
-      if (id === 'notes2') box.append(el('p', 'dim', '只记已经公开的事实。'));
+      box.append(el('p', 'dim', '传言全桌都听过，但每局每人有四分之一的机会正好反着来。下面的真假只记已经公开的。'));
       D.SEAT_ORDER.forEach((pid, i) => {
         const p = D.PERSONAS[pid], n = el('div', 'note'), tb = el('table'), r1 = el('tr'), r2 = el('tr');
         D.TONES.forEach(t => { r1.append(el('th', '', D.TONE_NAME[t])); const c = el('td'); c.dataset.c = i + t; r2.append(c); });
         add(tb, r1, r2); const h3 = el('h3'); const nm = el('span'); nm.dataset.n = i; add(h3, ava(p), nm);
         const inp = el('input'); inp.maxLength = 60; inp.placeholder = '手写备注'; inp.value = store.notes[pid] || ''; inp.dataset.p = pid; inp.setAttribute('aria-label', p.name + '的备注');
         inp.oninput = () => { store.notes[pid] = inp.value; save(); document.querySelectorAll('[data-p=' + pid + ']').forEach(x => { if (x !== inp) x.value = inp.value; }); };
-        add(n, h3, tb, inp); box.append(n);
+        const ru = el('p', 'rumor'); ru.dataset.r = i; add(n, h3, ru, tb, inp); box.append(n);
       });
     });
   }
@@ -394,7 +418,12 @@
     history.forEach(h => h.plays.forEach(p => { const i = at(p); if (i >= 0) c[i][p.tone][p.cards.every(x => G.isTrue(x, h.topic)) ? 0 : 1]++; })); return c;
   }
   function updateNotes() {
-    const c = toneStats(S.show.history, S.show.seats);
+    // “酒后真言”还没播出来之前，小本子不能先写上这一段的真假
+    const wait = S.queue.some(e => e.data.ev === 'reveal' && e.data.index === S.show.history.length - 1), c = toneStats(wait ? S.show.history.slice(0, -1) : S.show.history, S.show.seats);
+    document.querySelectorAll('[data-r]').forEach(n => {
+      const i = +n.dataset.r, id = S.show.seats[i].persona, r = D.rumorOf(id); n.hidden = S.show.seats[i].human; if (n.hidden) return;
+      n.replaceChildren('传言：假话爱', el('b', 'f', D.TONE_NAME[r.lie]), '，真话爱', el('b', 't', D.TONE_NAME[r.real]), '。今晚' + (MOOD(flipOf(c[i], id)) || '还说不准') + '。');
+    });
     document.querySelectorAll('[data-c]').forEach(td => { const [t, f] = c[+td.dataset.c[0]][td.dataset.c.slice(1)]; td.replaceChildren(el('span', 't', '真' + t), ' ', el('span', 'f', '假' + f)); });
     document.querySelectorAll('[data-n]').forEach(n => { const i = +n.dataset.n; n.textContent = S.show.seats[i].name + (S.show.seats[i].human ? '（' + P(i).name + '的位置）' : ''); });
   }
@@ -405,7 +434,7 @@
     b.append(el('p', 'dim', '种子：' + S.seed + (god ? '。已显示每个 AI 的决策理由。' : '')));
     shownEvents().forEach(e => {
       if (e.data.ev === 'round') { b.append(el('h3', '', e.text)); return; }
-      const d = e.data, n = el('div', 'logline', (e.seat >= 0 ? nameOf(e) + (d.ev === 'play' ? '（' + D.TONE_NAME[d.tone] + '，' + d.k + ' 张）' : d.ev === 'toast' ? '（敬酒）' : d.ev === 'challenge' ? '（拆台）' : d.ev === 'peek' ? '（偷瞄）' : d.ev === 'bet' ? (d.side === 'fake' ? '（押假）' : '（押真）') : '') + '：' : '') + e.text);
+      const d = e.data, n = el('div', 'logline', (e.seat >= 0 ? nameOf(e) + (d.ev === 'play' ? '（' + D.TONE_NAME[d.tone] + '，' + d.k + ' 张）' : d.ev === 'toast' ? '（敬酒）' : d.ev === 'challenge' ? '（拆台）' : e.kind === 'duel' ? '（' + LABEL[d.ev] + '）' : d.ev === 'peek' ? '（偷瞄）' : d.ev === 'bet' ? (d.side === 'fake' ? '（押假）' : '（押真）') : '') + '：' : '') + e.text);
       if (god && S.info[e.id]) n.append(el('div', 'why', S.info[e.id].reason));
       b.append(n); if (d.ev === 'reveal') b.append(storyEl(S.g.history[d.index]));
     });
@@ -424,12 +453,13 @@
     const g = S.g, order = G.ranking(g).order, n = g.seats.map(() => ({ fake: 0, free: 0, plays: 0 }));
     g.history.forEach(h => h.plays.forEach((p, i) => {
       const f = p.cards.some(c => !G.isTrue(c, h.topic)), x = n[p.seat]; x.plays++;
-      if (f) { x.fake++; if (!(h.result.kind === 'bust' && i === h.plays.length - 1)) x.free++; }
+      if (f) { x.fake++; if (!(/bust|fold/.test(h.result.kind) && i === h.plays.length - 1)) x.free++; }
     }));
     const best = (f, min) => { const i = order.reduce((a, b) => f(b) > f(a) ? b : a); return f(i) >= min ? i : -1; };
     return [
       ['测谎仪', best(i => g.stats[i].callWin, 2), i => '拆穿了 ' + g.stats[i].callWin + ' 手假牌'],
       ['影帝', best(i => n[i].free, 3), i => n[i].free + ' 手假牌混了过去，没人拆'],
+      ['大嗓门', best(i => g.history.filter(h => h.result.kind === 'fold' && h.result.liar === i && h.result.fake).length, 1), i => '手里是假的，拍桌子把人吓缩了'],
       ['押宝高手', best(i => g.stats[i].betWin - g.stats[i].betLose, 2), i => '押中 ' + g.stats[i].betWin + ' 次，押错 ' + g.stats[i].betLose + ' 次'],
       ['冤大头', best(i => g.stats[i].callLose, 2), i => '拆错 ' + g.stats[i].callLose + ' 次，学费交足'],
       ['实在人', best(i => n[i].plays >= 5 ? 1 - n[i].fake / n[i].plays : 0, 0.8), i => n[i].plays + ' 手里只有 ' + n[i].fake + ' 手掺假']
@@ -450,6 +480,8 @@
     b.append(ol);
     if (fresh.length) { b.append(el('h3', '', '新徽章')); b.append(add(el('ul', 'badges'), ...badgeList(fresh, true))); }
     if (h >= 0) { b.append(el('h3', '', '你的破绽')); leak(h).forEach(t => b.append(el('p', '', t))); }
+    const odd = S.t.mem.map((m, i) => m.flipped && !S.g.seats[i].human ? nm(i) : '').filter(Boolean);
+    b.append(el('h3', '', '传言准不准')); b.append(el('p', '', odd.length ? '今晚' + odd.join('、') + '正好反着来，听出来了吗？' : '今晚没人反着来，街坊说的都准。'));
     const aw = awards(); if (aw.length) { b.append(el('h3', '', '今晚的称号')); const ul = el('ul', 'awards'); aw.forEach(([t, i, f]) => ul.append(add(el('li'), el('b', '', t), el('span', '', nm(i) + '：' + f(i))))); b.append(ul); }
     const tn = B.turning(S.g); if (tn) { b.append(el('h3', '', '今晚的转折')); b.append(el('p', '', '第 ' + tn.round + ' 段，' + nm(tn.seat) + '一口气' + (tn.d > 0 ? '进账 ' : '赔掉 ') + Math.abs(tn.d) + ' 枚，' + (tn.from === tn.to ? '名次还是第 ' + tn.to : '从第 ' + tn.from + ' 名' + (tn.to < tn.from ? '冲到' : '掉到') + '第 ' + tn.to) + ' 名。')); }
     const big = S.g.history.slice().sort((x, y) => y.result.V - x.result.V)[0];
@@ -465,12 +497,12 @@
   const again = () => start(Object.assign({}, S.cfg, { seed: '', seat: human() }));
 
   $('helpBody').innerHTML = '<p>见闻牌 32 张：海里、山里、公司、灵异各 7 张，亲身经历 4 张（永远算真）。每人 20 枚瓶盖，一局 10 个段子，每段重新发 5 张牌，并定下一个话题。</p>' +
-    '<h3>轮到你时，三选一</h3><ul><li><b>接着吹</b>：扣着打出 1～3 张，说它们全是本话题，可真可假。牛皮值加上张数。同时要选一种语气，所有人都会记住。</li><li><b>拆台</b>：翻开上一手的牌。翻牌之前，没参与的三个人可以各押 2 枚瓶盖，猜真还是假，和老板结算。</li><li><b>敬一杯</b>：付 1 枚瓶盖跳过，牛皮值加 1，每段一次。</li></ul><h3>偷瞄：每局一次</h3><p>上一手打了 2 张以上时，可以付 ' + D.PEEK + ' 枚瓶盖，随机看其中一张。大家知道你看了，但不知道看到什么；看完仍然轮到你。看过再拆台，旁席就不能押注了。</p>' +
+    '<h3>轮到你时，三选一</h3><ul><li><b>接着吹</b>：扣着打出 1～3 张，说它们全是本话题，可真可假。牛皮值加上张数。同时要选一种语气，所有人都会记住。</li><li><b>拆台</b>：翻开上一手的牌。翻牌之前，没参与的三个人可以各押 2 枚瓶盖，猜真还是假，和老板结算。</li><li><b>敬一杯</b>：付 1 枚瓶盖跳过，牛皮值加 1，每段一次。</li></ul><h3>偷瞄：每局一次</h3><p>上一手打了 2 张以上时，可以付 ' + D.PEEK + ' 枚瓶盖，随机看其中一张。大家知道你看了，但不知道看到什么；看完仍然轮到你。看过再拆台，旁席就不能押注了。</p><h3>嘴硬：每局一次</h3><p>牛皮值到了 ' + D.RAISE_V + '，被拆台的人可以拍桌子，把这次输赢翻倍。拆台的人要么<b>硬刚</b>（翻牌，翻倍结算），要么<b>缩了</b>（不翻牌，付 V 的四分之一，向上取整，并起头下一段）。真货假货都能嘴硬，唬人就靠它。押注不翻倍。</p>' +
     '<h3>结算（V 是牛皮值）</h3><ul><li>翻出假牌：吹牛的付给拆台的 V 枚。</li><li>全是真的：拆台的付给对方 V 的一半，向上取整。</li><li>有人打光手牌，下一位只能拆台或认了。认了，打光的人从老板那里得 V + ' + D.PERFECT_BONUS + ' 枚。</li></ul><p>输的人起头下一段；认了的话，由打光者的下一位起头。瓶盖可以欠成负数。</p>' +
     '<h3>特别段</h3><ul><li>第 4、7 段随机一种：<b>满上</b>（牛皮值从 3 开始）、<b>老板请酒</b>（敬酒免费）、<b>忌口</b>（有一种语气不能用）、<b>大碗</b>（每手至少 2 张）。</li><li>第 10 段<b>压轴</b>：输赢和押注全部翻倍，落后也能翻盘。</li></ul>' +
-    '<h3>怎么听出假话</h3><p>每个人说真话和说假话时，爱用的语气不一样，而且每局都会变。每段结束有“酒后真言”，公开所有打出的牌，小本子会自动记下来。AI 也在记你的：不光记语气，还记你打几张牌、牛皮多大时爱编。拿不准可以点“参谋”。</p>' +
+    '<h3>怎么听出假话</h3><p>每个人说真话和说假话时，爱用的语气不一样。小本子上写着街坊传言，不过每局每人有四分之一的机会正好反着来，得自己听。每段结束有“酒后真言”，公开所有打出的牌，小本子会自动记下来。AI 也在记你的：不光记语气，还记你打几张牌、牛皮多大时爱编。拿不准可以点“参谋”。</p>' +
     '<h3>观战与入座</h3><p>随时点顶上的“上桌”，或者直接点任意座位就能接管；再点自己的座位可以离席。中途关掉页面，下次打开能接着打。只观战时可切到“上帝”视角，看到手牌、真假和 AI 的想法。</p>' +
-    '<h3>快捷键</h3><p>空格暂停；1～5 选牌或选语气；W 接着吹 / 确认；C 拆台；D 敬酒或认了；P 偷瞄；H 参谋；押注时 Z 真、J 假、X 不押；挑台词时 R 换一批、X 返回。</p>';
+    '<h3>快捷键</h3><p>空格暂停；1～5 选牌或选语气；W 接着吹 / 确认；C 拆台；D 敬酒或认了；P 偷瞄；H 参谋；押注时 Z 真、J 假、X 不押；嘴硬或硬刚按 Y，让他翻或缩了按 X；挑台词时 R 换一批、X 返回。</p>';
 
   function open(id) { clear(); S.hold = true; if (id === 'dlgLog') buildLog(); if (!$(id).open) $(id).showModal(); }
   document.querySelectorAll('[data-open]').forEach(b => { b.onclick = () => open(b.dataset.open); });

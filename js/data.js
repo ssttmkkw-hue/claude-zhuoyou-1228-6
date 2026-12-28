@@ -369,7 +369,22 @@
     big: { name: '大碗', text: '小口喝没意思，每手至少打 2 张（只剩 1 张时除外）。' },
     double: { name: '压轴', text: '最后一段，所有输赢和押注都翻倍！' }
   };
+  /* 缩了：没翻牌就认怂时的收尾 */
+  const FOLD_END = L(`
+    桌子还在晃，{物}先安静了下来。
+    老板探头看了一眼：没打起来？那我接着烤。
+    {主}的故事就这么停在{地}，谁也没再往下问。
+    气球晃了两晃，没破，也没人敢再碰它。
+    邻桌鼓了{数}下掌，也不知道是给谁的。
+    一阵风把话吹去了{地}，桌上只剩串签子。
+    酒杯都震倒了，{物}的真假反倒没人提了。
+    隔壁的狗叫了{数}声，像是替谁不服气。`);
+
+  /* 街坊传言：每个人说真话、说假话时爱用哪种语气，全桌都听说过。但每局有四分之一的机会，这个人今晚正好反着来 */
+  const FLIP = 0.25;
+  const rumorOf = id => { const p = PERSONAS[id], top = (a, b) => TONES.reduce((x, t, i) => a[i] - b[i] > a[x] - b[x] ? i : x, 0); return { lie: TONES[top(p.F, p.T)], real: TONES[top(p.T, p.F)] }; };
+
   const TWIST_POOL = ['full', 'free', 'ban', 'big'], TWIST_ROUNDS = [4, 7];
 
-  NS.data = { TWISTS, TWIST_POOL, TWIST_ROUNDS, FULL_V: 3, BET: 2, PEEK: 2, TOPICS, TOPIC_NAME, CARDS, TONES, TONE_NAME, PERSONAS, SEAT_ORDER, NUMS, STORIES, ROUNDS: 10, START_CAPS: 20, HAND: 5, PERFECT_BONUS: 6 };
+  NS.data = { FOLD_END, FLIP, rumorOf, RAISE_V: 4, TWISTS, TWIST_POOL, TWIST_ROUNDS, FULL_V: 3, BET: 2, PEEK: 2, TOPICS, TOPIC_NAME, CARDS, TONES, TONE_NAME, PERSONAS, SEAT_ORDER, NUMS, STORIES, ROUNDS: 10, START_CAPS: 20, HAND: 5, PERFECT_BONUS: 6 };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -36,11 +36,11 @@
     const o = cfg.options || {};
     const s = {
       seed: cfg.seed == null ? 1 : cfg.seed, rngState: hashSeed(cfg.seed == null ? 1 : cfg.seed),
-      options: { rounds: o.rounds || D.ROUNDS, bonus: o.bonus == null ? D.PERFECT_BONUS : o.bonus, bets: o.bets !== false, twists: o.twists !== false },
+      options: { rounds: o.rounds || D.ROUNDS, bonus: o.bonus == null ? D.PERFECT_BONUS : o.bonus, bets: o.bets !== false, twists: o.twists !== false, raises: o.raises !== false },
       seats, phase: 'act', round: 0, turn: 0, starter: 0, nextStarter: 0,
       topic: null, story: null, V: 0, hands: [], rest: [], caps: seats.map(() => D.START_CAPS), house: 0,
-      last: null, toasted: [], plays: [], history: [], twist: null, mult: 1, caller: -1, bets: [], peeks: [], peek: null, peeked: seats.map(() => false),
-      stats: seats.map(() => ({ callWin: 0, callLose: 0, busted: 0, solid: 0, perfect: 0, toasts: 0, peeks: 0, betWin: 0, betLose: 0 })), log: []
+      last: null, toasted: [], plays: [], history: [], twist: null, mult: 1, caller: -1, bets: [], peeks: [], peek: null, peeked: seats.map(() => false), raise: null, raised: seats.map(() => false),
+      stats: seats.map(() => ({ callWin: 0, callLose: 0, busted: 0, solid: 0, perfect: 0, toasts: 0, peeks: 0, betWin: 0, betLose: 0, raises: 0, scared: 0, folds: 0 })), log: []
     };
     s.nextStarter = Math.floor(rnd(s) * N);
     deal(s);
@@ -48,7 +48,7 @@
   }
 
   function deal(s) {
-    s.round++; s.phase = 'act'; s.V = 0; s.twist = null; s.mult = 1; s.caller = -1; s.peek = null; s.bets = s.seats.map(() => null); s.last = null; s.plays = []; s.toasted = s.seats.map(() => false);
+    s.round++; s.phase = 'act'; s.V = 0; s.twist = null; s.mult = 1; s.caller = -1; s.peek = null; s.raise = null; s.bets = s.seats.map(() => null); s.last = null; s.plays = []; s.toasted = s.seats.map(() => false);
     s.starter = s.turn = s.nextStarter;
     const deck = D.CARDS.map(c => c.id);
     for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(rnd(s) * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
@@ -77,10 +77,15 @@
   const twistText = t => D.TWISTS[t.id].text.replace('{语气}', t.tone ? D.TONE_NAME[t.tone] : '');
   const tonesOf = s => D.TONES.filter(t => !(s.twist && s.twist.tone === t));
   const stakeOf = s => D.BET * s.mult;
+  const foldPay = s => Math.ceil(s.V / 4) * s.mult;
+  /* 嘴硬之后被硬刚，这次拆台的输赢再翻一倍（押注不变） */
+  const duelMult = s => s.mult * (s.raise && s.raise.answer === 'follow' ? 2 : 1);
 
   function legalActions(s, seat) {
     if (s.phase === 'settle') return seat === -1 ? [{ type: 'next' }] : [];
     if (s.phase === 'bet' && seat === s.turn) return [{ type: 'bet', stake: stakeOf(s) }, { type: 'pass' }];
+    if (s.phase === 'raise' && seat === s.turn) return [{ type: 'raise', win: Math.ceil(s.V / 2) * s.mult * 2, lose: s.V * s.mult * 2, scare: foldPay(s) }, { type: 'show', win: Math.ceil(s.V / 2) * s.mult, lose: s.V * s.mult }];
+    if (s.phase === 'answer' && seat === s.turn) return [{ type: 'follow', win: s.V * s.mult * 2, lose: Math.ceil(s.V / 2) * s.mult * 2 }, { type: 'fold', cost: foldPay(s) }];
     if (s.phase !== 'act' || seat !== s.turn) return [];
     const out = [], l = s.last, own = l && l.seat === seat;
     const empty = l && !own && s.hands[l.seat].length === 0;
@@ -101,7 +106,7 @@
     if (!a || typeof a !== 'object') throw new Error('行动无效');
     const s = Object.assign({}, state, {
       seats: state.seats.map(x => Object.assign({}, x)), hands: state.hands.map(h => h.slice()), caps: state.caps.slice(),
-      toasted: state.toasted.slice(), plays: state.plays.slice(), history: state.history.slice(), bets: state.bets.slice(), peeks: state.peeks.slice(), peeked: state.peeked.slice(),
+      toasted: state.toasted.slice(), plays: state.plays.slice(), history: state.history.slice(), bets: state.bets.slice(), peeks: state.peeks.slice(), peeked: state.peeked.slice(), raised: state.raised.slice(),
       stats: state.stats.map(x => Object.assign({}, x)), log: state.log.slice()
     });
     const seatOk = Number.isInteger(a.seat) && a.seat >= 0 && a.seat < N;
@@ -137,6 +142,20 @@
       nextBettor(s, a.seat);
       return s;
     }
+    if (s.phase === 'raise' || s.phase === 'answer') {   // 被拆的人嘴硬，拆台的人硬刚或缩了
+      if (a.seat !== s.turn) throw new Error('还没有轮到这个座位');
+      const x = legalActions(s, a.seat).find(y => y.type === a.type);
+      if (!x) throw new Error(s.phase === 'raise' ? '被拆台了：只能嘴硬，或者让他翻' : '对方嘴硬：只能硬刚，或者缩了');
+      if (a.type === 'show') { openBets(s); return s; }
+      const say = target => push(s, { kind: 'duel', seat: a.seat, text: cleanText(a.text), data: Object.assign({ ev: a.type, target, targetName: s.seats[target].name, tpl: a.tpl }, a.type === 'fold' ? { cost: x.cost } : {}) });
+      if (a.type === 'raise') {
+        s.raise = { seat: a.seat, answer: null }; s.raised[a.seat] = true; s.stats[a.seat].raises++;
+        say(s.caller); s.phase = 'answer'; s.turn = s.caller; return s;
+      }
+      s.raise = { seat: s.raise.seat, answer: a.type }; say(s.last.seat);
+      if (a.type === 'follow') openBets(s); else { s.stats[a.seat].folds++; s.stats[s.last.seat].scared++; settle(s, a.seat, 'fold'); }
+      return s;
+    }
     if (s.phase !== 'act') throw new Error('现在不能行动');
     if (a.seat !== s.turn) throw new Error('还没有轮到这个座位');
     const legal = legalActions(s, a.seat).find(x => x.type === a.type);
@@ -167,11 +186,19 @@
       s.turn = (me + 1) % N;
     } else {
       push(s, { kind: 'action', seat: me, text: cleanText(a.text), data: base });
-      // 拆台的人已经瞄过这手牌，旁席就不开盘了，免得白捡
-      if (a.type === 'challenge' && s.options.bets && !(s.peek && s.peek.seat === me)) { s.phase = 'bet'; s.caller = me; nextBettor(s, me); }
-      else settle(s, me, a.type);
+      if (a.type === 'concede') settle(s, me, a.type);
+      else {
+        s.caller = me;
+        // 嘴硬每人每局一次，牛皮太小就不值得拍桌子了
+        if (s.options.raises && !s.raised[s.last.seat] && s.V >= D.RAISE_V) { s.phase = 'raise'; s.turn = s.last.seat; } else openBets(s);
+      }
     }
     return s;
+  }
+
+  /* 拆台的人已经瞄过这手牌，旁席就不开盘了，免得白捡 */
+  function openBets(s) {
+    if (s.options.bets && !(s.peek && s.peek.seat === s.caller)) { s.phase = 'bet'; nextBettor(s, s.caller); } else settle(s, s.caller, 'challenge');
   }
 
   /* 从 from 的下家起，依次问没有参与这次拆台的三个人；都问过就翻牌 */
@@ -184,18 +211,21 @@
     const l = s.last, liar = l.seat, nm = i => s.seats[i].name;
     const fake = l.cards.filter(c => !isTrue(c, s.topic)).length;
     const shown = l.cards.map(c => D.TOPIC_NAME[D.CARDS[c].topic]).join('、');
-    let r, text;
+    let r, text; const dm = duelMult(s);
     if (type === 'challenge') {
       if (fake > 0) {
-        r = { kind: 'bust', from: liar, to: me, pay: s.V * s.mult }; s.nextStarter = liar;
+        r = { kind: 'bust', from: liar, to: me, pay: s.V * dm }; s.nextStarter = liar;
         s.stats[me].callWin++; s.stats[liar].busted++;
         text = '翻开是' + shown + '，有 ' + fake + ' 张假牌！' + nm(liar) + '付给' + nm(me) + ' ' + r.pay + ' 枚瓶盖。';
       } else {
-        r = { kind: 'solid', from: me, to: liar, pay: Math.ceil(s.V / 2) * s.mult }; s.nextStarter = me;
+        r = { kind: 'solid', from: me, to: liar, pay: Math.ceil(s.V / 2) * dm }; s.nextStarter = me;
         s.stats[me].callLose++; s.stats[liar].solid++;
         text = '翻开是' + shown + '，全是真的！' + nm(me) + '付给' + nm(liar) + ' ' + r.pay + ' 枚瓶盖。';
       }
       s.caps[r.from] -= r.pay; s.caps[r.to] += r.pay;
+    } else if (type === 'fold') {
+      r = { kind: 'fold', from: me, to: liar, pay: foldPay(s) }; s.nextStarter = me; s.caps[me] -= r.pay; s.caps[liar] += r.pay;
+      text = nm(me) + '缩了，牌没翻。' + nm(me) + '付给' + nm(liar) + ' ' + r.pay + ' 枚瓶盖。';
     } else {
       r = { kind: 'perfect', from: -1, to: liar, pay: (s.V + s.options.bonus) * s.mult }; s.nextStarter = (liar + 1) % N;
       s.caps[liar] += r.pay; s.house -= r.pay; s.stats[liar].perfect++;
@@ -214,13 +244,18 @@
     }
     s.phase = 'settle'; s.turn = -1;
     const slots = { 主: s.story.hero, 地: s.story.place, 物: s.story.item, 数: s.story.num };
-    const ending = pick(s, D.STORIES[s.topic][r.kind]).replace(/\{(.)\}/g, (m, k) => slots[k]);
-    Object.assign(r, { liar, caller: me, V: s.V, cards: l.cards.slice(), fake, peeked: !!(s.peek && s.peek.seat === me) });
-    if (type !== 'challenge') { delete r.cards; delete r.fake; }
-    push(s, { kind: 'result', text, data: Object.assign({ ev: 'result', topic: s.topic }, r) });
+    const ending = pick(s, r.kind === 'fold' ? D.FOLD_END : D.STORIES[s.topic][r.kind]).replace(/\{(.)\}/g, (m, k) => slots[k]);
+    Object.assign(r, { liar, caller: me, V: s.V, cards: l.cards.slice(), fake, peeked: !!(s.peek && s.peek.seat === me), raise: s.raise ? s.raise.answer : null });
+    if (type !== 'challenge') delete r.cards;
+    if (type === 'concede') delete r.fake;
+    // 缩了就没翻牌：这手是真是假，等“酒后真言”再揭
+    const shownR = Object.assign({}, r); if (type === 'fold') delete shownR.fake;
+    push(s, { kind: 'result', text, data: Object.assign({ ev: 'result', topic: s.topic }, shownR) });
     s.history.push({ round: s.round, topic: s.topic, story: s.story, starter: s.starter, twist: s.twist, plays: s.plays, result: r, ending, human: s.seats.findIndex(x => x.human), caps: s.caps.slice() });
-    push(s, { kind: 'result', text: '酒后真言：' + ending, data: { ev: 'reveal', index: s.history.length - 1 } });
+    push(s, { kind: 'result', text: '酒后真言：' + (type === 'fold' ? foldTruth(fake) : '') + ending, data: { ev: 'reveal', index: s.history.length - 1 } });
   }
+
+  const foldTruth = fake => fake ? '那手其实掺了 ' + fake + ' 张假的，全靠嗓门！' : '那手还真是真的，缩得明智。';
 
   function ranking(s) {
     const key = i => [s.caps[i], s.stats[i].callWin, -s.stats[i].busted];
@@ -254,7 +289,8 @@
       topic: s.topic, story: s.story, V: s.V, twist: s.twist, mult: s.mult, caller: s.caller, bets: s.bets.slice(), caps: s.caps.slice(), house: s.house, seats: s.seats.map(x => Object.assign({}, x)),
       handCounts: s.hands.map(h => h.length), hand: god || seat < 0 ? [] : s.hands[seat].slice(),
       hands: god ? s.hands.map(h => h.slice()) : null, rest: god ? s.rest.slice() : null,
-      last: s.last ? pub(s.last) : null, plays: s.plays.map(pub), toasted: s.toasted.slice(), peeked: s.peeked.slice(),
+      last: s.last ? pub(s.last) : null, plays: s.plays.map(pub), toasted: s.toasted.slice(), peeked: s.peeked.slice(), raise: s.raise ? Object.assign({}, s.raise) : null, raised: s.raised.slice(), raises: s.options.raises,
+      peekedBy: s.peek ? s.peek.seat : -1,   // 谁瞄过这一手是公开的，看到什么不是
       peek: s.peek && (god || s.peek.seat === seat) ? { seat: s.peek.seat, card: s.peek.card } : null,
       history: s.history, stats: s.stats.map(x => Object.assign({}, x)),
       legal: god || seat < 0 ? [] : legalActions(s, seat),
@@ -262,5 +298,5 @@
     };
   }
 
-  NS.game = { createGame, legalActions, applyAction, viewFor, isOver, isTrue, ranking, tonesOf, hashSeed, nextRandom: next, N };
+  NS.game = { createGame, legalActions, applyAction, viewFor, isOver, isTrue, ranking, foldTruth, tonesOf, hashSeed, nextRandom: next, N };
 })(typeof window !== 'undefined' ? window : globalThis);
