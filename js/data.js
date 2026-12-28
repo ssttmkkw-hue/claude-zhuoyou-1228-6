@@ -366,9 +366,10 @@
     full: { name: '满上', text: '牛皮值从 3 开始吹，胆小的先坐稳。' },
     free: { name: '老板请酒', text: '这一段敬酒不花瓶盖。' },
     ban: { name: '忌口', text: '老板今晚听腻了「{语气}」，这一段谁也不许用。' },
+    big: { name: '大碗', text: '小口喝没意思，每手至少打 2 张（只剩 1 张时除外）。' },
     double: { name: '压轴', text: '最后一段，所有输赢和押注都翻倍！' }
   };
-  const TWIST_POOL = ['full', 'free', 'ban'], TWIST_ROUNDS = [4, 7];
+  const TWIST_POOL = ['full', 'free', 'ban', 'big'], TWIST_ROUNDS = [4, 7];
 
-  NS.data = { TWISTS, TWIST_POOL, TWIST_ROUNDS, FULL_V: 3, BET: 2, TOPICS, TOPIC_NAME, CARDS, TONES, TONE_NAME, PERSONAS, SEAT_ORDER, NUMS, STORIES, ROUNDS: 10, START_CAPS: 20, HAND: 5, PERFECT_BONUS: 6 };
+  NS.data = { TWISTS, TWIST_POOL, TWIST_ROUNDS, FULL_V: 3, BET: 2, PEEK: 2, TOPICS, TOPIC_NAME, CARDS, TONES, TONE_NAME, PERSONAS, SEAT_ORDER, NUMS, STORIES, ROUNDS: 10, START_CAPS: 20, HAND: 5, PERFECT_BONUS: 6 };
 })(typeof window !== 'undefined' ? window : globalThis);

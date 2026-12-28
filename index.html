@@ -21,7 +21,7 @@
       </fieldset>
       <div class="row2">
         <label>AI 难度
-          <select id="diff"><option value="easy">新手</option><option value="normal">普通</option><option value="hard">高手</option></select>
+          <select id="diff"><option value="easy">新手</option><option value="normal">普通</option><option value="hard">高手</option><option value="mix">混搭（谁强谁弱自己听）</option></select>
         </label>
         <label>随机种子（可留空）
           <input id="seed" maxlength="20" autocomplete="off" placeholder="同一种子发同样的牌">
@@ -35,6 +35,7 @@
       </div>
     </form>
     <p id="career" class="dim"></p>
+    <details id="badgeBox" class="badge-box" hidden><summary></summary><ul id="badges" class="badges"></ul></details>
   </div>
 </section>
 
@@ -91,6 +92,7 @@
 <script src="js/dialogue.js"></script>
 <script src="js/game.js"></script>
 <script src="js/ai.js"></script>
+<script src="js/badges.js"></script>
 <script src="js/ui.js"></script>
 </body>
 </html>

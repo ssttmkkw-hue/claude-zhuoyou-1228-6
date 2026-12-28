@@ -39,8 +39,8 @@
       options: { rounds: o.rounds || D.ROUNDS, bonus: o.bonus == null ? D.PERFECT_BONUS : o.bonus, bets: o.bets !== false, twists: o.twists !== false },
       seats, phase: 'act', round: 0, turn: 0, starter: 0, nextStarter: 0,
       topic: null, story: null, V: 0, hands: [], rest: [], caps: seats.map(() => D.START_CAPS), house: 0,
-      last: null, toasted: [], plays: [], history: [], twist: null, mult: 1, caller: -1, bets: [],
-      stats: seats.map(() => ({ callWin: 0, callLose: 0, busted: 0, solid: 0, perfect: 0, toasts: 0, betWin: 0, betLose: 0 })), log: []
+      last: null, toasted: [], plays: [], history: [], twist: null, mult: 1, caller: -1, bets: [], peeks: [], peek: null, peeked: seats.map(() => false),
+      stats: seats.map(() => ({ callWin: 0, callLose: 0, busted: 0, solid: 0, perfect: 0, toasts: 0, peeks: 0, betWin: 0, betLose: 0 })), log: []
     };
     s.nextStarter = Math.floor(rnd(s) * N);
     deal(s);
@@ -48,7 +48,7 @@
   }
 
   function deal(s) {
-    s.round++; s.phase = 'act'; s.V = 0; s.twist = null; s.mult = 1; s.caller = -1; s.bets = s.seats.map(() => null); s.last = null; s.plays = []; s.toasted = s.seats.map(() => false);
+    s.round++; s.phase = 'act'; s.V = 0; s.twist = null; s.mult = 1; s.caller = -1; s.peek = null; s.bets = s.seats.map(() => null); s.last = null; s.plays = []; s.toasted = s.seats.map(() => false);
     s.starter = s.turn = s.nextStarter;
     const deck = D.CARDS.map(c => c.id);
     for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(rnd(s) * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
@@ -84,11 +84,13 @@
     if (s.phase !== 'act' || seat !== s.turn) return [];
     const out = [], l = s.last, own = l && l.seat === seat;
     const empty = l && !own && s.hands[l.seat].length === 0;
-    if (!empty) out.push({ type: 'play', min: 1, max: Math.min(3, s.hands[seat].length), tones: tonesOf(s) });
+    if (!empty) out.push({ type: 'play', min: Math.min(s.twist && s.twist.id === 'big' ? 2 : 1, s.hands[seat].length), max: Math.min(3, s.hands[seat].length), tones: tonesOf(s) });
     if (l && !own) {
       out.push({ type: 'challenge', win: s.V * s.mult, lose: Math.ceil(s.V / 2) * s.mult });
       if (empty) out.push({ type: 'concede', gain: (s.V + s.options.bonus) * s.mult });
       else if (!s.toasted[seat]) out.push({ type: 'toast', cost: s.twist && s.twist.id === 'free' ? 0 : 1 });
+      // 偷瞄：每局一次，只能看两张以上的牌里随机一张；看完仍轮到自己
+      if (!s.peeked[seat] && l.k >= 2) out.push({ type: 'peek', cost: D.PEEK });
     }
     return out;
   }
@@ -99,7 +101,7 @@
     if (!a || typeof a !== 'object') throw new Error('行动无效');
     const s = Object.assign({}, state, {
       seats: state.seats.map(x => Object.assign({}, x)), hands: state.hands.map(h => h.slice()), caps: state.caps.slice(),
-      toasted: state.toasted.slice(), plays: state.plays.slice(), history: state.history.slice(), bets: state.bets.slice(),
+      toasted: state.toasted.slice(), plays: state.plays.slice(), history: state.history.slice(), bets: state.bets.slice(), peeks: state.peeks.slice(), peeked: state.peeked.slice(),
       stats: state.stats.map(x => Object.assign({}, x)), log: state.log.slice()
     });
     const seatOk = Number.isInteger(a.seat) && a.seat >= 0 && a.seat < N;
@@ -138,12 +140,12 @@
     if (s.phase !== 'act') throw new Error('现在不能行动');
     if (a.seat !== s.turn) throw new Error('还没有轮到这个座位');
     const legal = legalActions(s, a.seat).find(x => x.type === a.type);
-    if (!legal) throw new Error('现在不能这样做：' + ({ play: '接着吹', challenge: '拆台', toast: '敬一杯', concede: '认了' }[a.type] || a.type));
+    if (!legal) throw new Error('现在不能这样做：' + ({ play: '接着吹', challenge: '拆台', toast: '敬一杯', concede: '认了', peek: '偷瞄' }[a.type] || a.type));
     const me = a.seat, base = { ev: a.type, vBefore: s.V, lastK: s.last ? s.last.k : 0, lastSeat: s.last ? s.last.seat : -1, tpl: a.tpl };
 
     if (a.type === 'play') {
       const cards = a.cards;
-      if (!Array.isArray(cards) || cards.length < legal.min || cards.length > legal.max) throw new Error('每次只能打出 1～3 张牌');
+      if (!Array.isArray(cards) || cards.length < legal.min || cards.length > legal.max) throw new Error(legal.min > 1 ? '这一段每手至少打 ' + legal.min + ' 张' : '每次只能打出 1～3 张牌');
       if (new Set(cards).size !== cards.length || cards.some(c => !s.hands[me].includes(c))) throw new Error('只能打出自己手里的牌');
       if (!D.TONES.includes(a.tone)) throw new Error('请选择一种语气');
       if (!legal.tones.includes(a.tone)) throw new Error('这一段老板不让用这种语气');
@@ -151,16 +153,22 @@
       s.hands[me] = s.hands[me].filter(c => !cards.includes(c));
       s.V += cards.length;
       const play = { seat: me, name: s.seats[me].name, human: s.seats[me].human, cards: cards.slice(), k: cards.length, tone: a.tone, handBefore, vBefore: base.vBefore, text: cleanText(a.text), clauses: (a.clauses || []).slice(), custom: !!a.custom, logId: s.log.length + 1 };
-      s.plays.push(play); s.last = play;
+      s.plays.push(play); s.last = play; s.peek = null;
       push(s, { kind: 'action', seat: me, text: play.text, data: Object.assign(base, { k: play.k, tone: a.tone, V: s.V, left: s.hands[me].length, topic: s.topic, clauses: play.clauses }) });
       s.turn = (me + 1) % N;
+    } else if (a.type === 'peek') {
+      s.caps[me] -= legal.cost; s.house += legal.cost; s.peeked[me] = true; s.stats[me].peeks++;
+      // 看到了哪张只存在 peeks 里，公开的日志只说“有人瞄了一眼”
+      s.peek = { seat: me, card: pick(s, s.last.cards), logId: s.log.length + 1 }; s.peeks.push(s.peek);
+      push(s, { kind: 'peek', seat: me, text: cleanText(a.text), data: { ev: 'peek', cost: legal.cost, target: s.last.seat, targetName: s.seats[s.last.seat].name, tpl: a.tpl } });
     } else if (a.type === 'toast') {
       s.caps[me] -= legal.cost; s.house += legal.cost; s.V++; s.toasted[me] = true; s.stats[me].toasts++;
       push(s, { kind: 'action', seat: me, text: cleanText(a.text), data: Object.assign(base, { V: s.V, cost: legal.cost }) });
       s.turn = (me + 1) % N;
     } else {
       push(s, { kind: 'action', seat: me, text: cleanText(a.text), data: base });
-      if (a.type === 'challenge' && s.options.bets) { s.phase = 'bet'; s.caller = me; nextBettor(s, me); }
+      // 拆台的人已经瞄过这手牌，旁席就不开盘了，免得白捡
+      if (a.type === 'challenge' && s.options.bets && !(s.peek && s.peek.seat === me)) { s.phase = 'bet'; s.caller = me; nextBettor(s, me); }
       else settle(s, me, a.type);
     }
     return s;
@@ -207,10 +215,10 @@
     s.phase = 'settle'; s.turn = -1;
     const slots = { 主: s.story.hero, 地: s.story.place, 物: s.story.item, 数: s.story.num };
     const ending = pick(s, D.STORIES[s.topic][r.kind]).replace(/\{(.)\}/g, (m, k) => slots[k]);
-    Object.assign(r, { liar, caller: me, V: s.V, cards: l.cards.slice(), fake });
+    Object.assign(r, { liar, caller: me, V: s.V, cards: l.cards.slice(), fake, peeked: !!(s.peek && s.peek.seat === me) });
     if (type !== 'challenge') { delete r.cards; delete r.fake; }
     push(s, { kind: 'result', text, data: Object.assign({ ev: 'result', topic: s.topic }, r) });
-    s.history.push({ round: s.round, topic: s.topic, story: s.story, starter: s.starter, twist: s.twist, plays: s.plays, result: r, ending, caps: s.caps.slice() });
+    s.history.push({ round: s.round, topic: s.topic, story: s.story, starter: s.starter, twist: s.twist, plays: s.plays, result: r, ending, human: s.seats.findIndex(x => x.human), caps: s.caps.slice() });
     push(s, { kind: 'result', text: '酒后真言：' + ending, data: { ev: 'reveal', index: s.history.length - 1 } });
   }
 
@@ -246,7 +254,8 @@
       topic: s.topic, story: s.story, V: s.V, twist: s.twist, mult: s.mult, caller: s.caller, bets: s.bets.slice(), caps: s.caps.slice(), house: s.house, seats: s.seats.map(x => Object.assign({}, x)),
       handCounts: s.hands.map(h => h.length), hand: god || seat < 0 ? [] : s.hands[seat].slice(),
       hands: god ? s.hands.map(h => h.slice()) : null, rest: god ? s.rest.slice() : null,
-      last: s.last ? pub(s.last) : null, plays: s.plays.map(pub), toasted: s.toasted.slice(),
+      last: s.last ? pub(s.last) : null, plays: s.plays.map(pub), toasted: s.toasted.slice(), peeked: s.peeked.slice(),
+      peek: s.peek && (god || s.peek.seat === seat) ? { seat: s.peek.seat, card: s.peek.card } : null,
       history: s.history, stats: s.stats.map(x => Object.assign({}, x)),
       legal: god || seat < 0 ? [] : legalActions(s, seat),
       log: s.log.filter(e => god || e.visibleTo === 'all' || e.visibleTo.includes(seat))

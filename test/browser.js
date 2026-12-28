@@ -52,20 +52,21 @@ const chrome = spawn(bin, ['--headless=new', '--no-sandbox', '--disable-gpu', '-
       assert.equal(await js(`document.getElementById('panel').textContent.includes('押')`), true);
       if (!did.bet) { await fits('押注'); await shot('bet-360'); } did.bet = (did.bet || 0) + 1; await key(did.bet % 3 ? (did.bet % 2 ? 'j' : 'z') : 'x'); continue;
     }
+    if (st.types.includes('peek') && !did.peek) { await key('p'); did.peek = 1; assert.match(await js("document.querySelector('.advice').textContent"), /瞄到/); assert.match(await js("document.getElementById('stream').lastElementChild.textContent"), /仅你可见/); await fits('偷瞄'); await shot('peek-360'); continue; }
     if (!did.advise) { await key('h'); assert.match(await js("document.querySelector('.advice').textContent"), /建议/); await fits('参谋'); await shot('advise-360'); did.advise = 1; }
     if (n % 4 === 3) { await click('替我决定'); continue; }
     if (st.types.includes('play')) {
-      const c = await js("document.querySelectorAll('[data-card][aria-pressed=true]').length"); if (!c) await key('1');
+      const c = await js("document.querySelectorAll('[data-card][aria-pressed=true]').length"); if (!c) { await key('1'); await key('2'); }
       await key('w'); assert.match(await js("document.querySelector('#panel .tip').textContent"), /打出 [123] 张/); if (!did.say) { await fits('选台词'); await shot('say-360'); did.say = 1; } await key('3'); await key('w');
     } else await key('c');
   }
-  assert(await js(`${S}.ended`)); assert(resumed && did.bet && did.gate); await fits('终局'); await shot('end-360');
-  assert.equal(await js("localStorage.getItem('chuiniu-save-v2')"), null); console.log('  ✓ kk 打完整局：押注 ' + did.bet + ' 次、参谋、快捷键、结账');
+  assert(await js(`${S}.ended`)); assert(resumed && did.bet && did.gate && did.peek); assert(await js("Object.keys(JSON.parse(localStorage.getItem('chuiniu-v1')).badges).includes('first')")); await fits('终局'); await shot('end-360');
+  assert.equal(await js("localStorage.getItem('chuiniu-save-v3')"), null); console.log('  ✓ kk 打完整局：押注 ' + did.bet + ' 次、参谋、偷瞄、快捷键、徽章、结账');
 
   // 3. 翻牌前盘面不泄露结果；电脑布局
   await size(1280, 800); await load(); await begin(2, 'desk'); await speed(0);
   await until(`${S}.gate || (${myTurn})`, '电脑版轮到 kk'); await fits('电脑版'); await shot('desk-1280');
-  await size(320, 640); await sleep(100); await fits('320 宽');
+  await size(320, 640); await sleep(100); await shot('kk-320'); assert((await js("document.getElementById('stream').clientHeight")) >= 100, '故事流被面板挤没了'); await fits('320 宽');
   await load(); await size(1280, 800); await begin(-1, 'leak'); await speed(4);
   let leaks = 0, frames = 0;
   for (let i = 0; i < 600 && frames < 40; i++) {

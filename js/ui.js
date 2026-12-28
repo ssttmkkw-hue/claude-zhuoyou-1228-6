@@ -1,7 +1,7 @@
 /* 吹牛大排档 · 界面：渲染、输入、对局调度 */
 (function (root) {
   if (typeof document === 'undefined') return;
-  const NS = root.ChuiNiu, D = NS.data, G = NS.game, A = NS.ai, T = NS.dialogue;
+  const NS = root.ChuiNiu, D = NS.data, G = NS.game, A = NS.ai, T = NS.dialogue, B = NS.badges;
   const $ = id => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const btn = (text, cls, fn) => { const b = el('button', cls || 'btn', text); b.type = 'button'; b.onclick = fn; return b; };
@@ -11,13 +11,15 @@
 
   /* ---------- 存储 ---------- */
   const KEY = 'chuiniu-v1';
-  let store = { seat: -1, diff: 'normal', speed: '1', auto: false, sound: true, notes: {}, games: 0, kkGames: 0, kkWins: 0 };
+  let store = { seat: -1, diff: 'normal', speed: '1', auto: false, sound: true, notes: {}, games: 0, kkGames: 0, kkWins: 0, badges: {} };
   try { const x = JSON.parse(localStorage.getItem(KEY)); if (x && typeof x === 'object') store = Object.assign(store, x); } catch (e) { /* 用默认值 */ }
   if (!store.notes || typeof store.notes !== 'object') store.notes = {};
+  if (!store.badges || typeof store.badges !== 'object') store.badges = {};
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* 忽略 */ } };
 
   /* ---------- 续局：离开页面时存下整局，下次可以接着打 ---------- */
-  const SAVE = 'chuiniu-save-v2';
+  const SAVE = 'chuiniu-save-v3';
+  try { localStorage.removeItem('chuiniu-save-v2'); } catch (e) { /* 旧规则的存档接不上，清掉 */ }
   function saveGame() {
     if (!S.g) return;
     try {
@@ -40,7 +42,7 @@
   }
   const SOUNDS = {
     play: () => tone(300, 420, 0, 0.09, 0.05), toast: () => { tone(1900, 1850, 0, 0.35, 0.05); tone(2500, 2450, 0.05, 0.4, 0.04); },
-    challenge: () => { tone(180, 120, 0, 0.18, 0.12, 'triangle'); tone(180, 110, 0.2, 0.2, 0.12, 'triangle'); }, bet: () => tone(900, 700, 0, 0.06, 0.05, 'triangle'),
+    challenge: () => { tone(180, 120, 0, 0.18, 0.12, 'triangle'); tone(180, 110, 0.2, 0.2, 0.12, 'triangle'); }, peek: () => { tone(700, 1100, 0, 0.1, 0.04); tone(1100, 700, 0.14, 0.1, 0.03); }, bet: () => tone(900, 700, 0, 0.06, 0.05, 'triangle'),
     bust: () => { const n = ac.createBuffer(1, ac.sampleRate * 0.2, ac.sampleRate), a = n.getChannelData(0); for (let i = 0; i < a.length; i++) a[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / a.length, 4); const b = ac.createBufferSource(), g = ac.createGain(); g.gain.value = 0.25; b.buffer = n; b.connect(g); g.connect(ac.destination); b.start(); tone(500, 90, 0.05, 0.4, 0.08, 'sawtooth'); },
     solid: () => [523, 659, 784].forEach((f, i) => tone(f, f, i * 0.09, 0.25, 0.06)), over: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, i * 0.13, 0.4, 0.07)),
     turn: () => { tone(660, 660, 0, 0.12, 0.05); tone(880, 880, 0.12, 0.18, 0.05); }
@@ -64,7 +66,7 @@
   }
   function delayOf(e) {
     const v = +store.speed; if (!v) return 0;
-    if (e.kind === 'bet') return 800 / v;
+    if (e.kind === 'bet' || e.kind === 'peek') return 800 / v;
     if (e.data.twist) return 3500 / v;
     return Math.min(3500, 900 + 45 * Array.from(e.text).length) / v;
   }
@@ -100,7 +102,7 @@
   }
   /* kk 的一步：立即显示，然后继续 */
   function humanAct(action, info) {
-    S.ui = null; S.gate = false;
+    S.ui = null; S.gate = false; S.paused = false;   // kk 都出手了，就别停在暂停里
     try { apply(action, info); } catch (err) { status(err.message); showPanel(); return; }
     const e = S.queue.shift(); S.stick = true;
     if (e) { display(e); arm(delayOf(e)); } else { S.show = S.g; renderBoard(); showPanel(); arm(200); }
@@ -164,6 +166,7 @@
       if (god) {
         const g = el('span', 'gcards'); s.hands[i].forEach(c => g.append(el('i', G.isTrue(c, s.topic) ? 't' : '', D.CARDS[c].topic === 'wild' ? '亲' : D.TOPIC_NAME[D.CARDS[c].topic][0]))); q.append(g);
       } else q.append(el('span', 'sub', '手牌 ' + s.hands[i].length + (s.toasted[i] ? '·敬过' : '')));
+      const lp = s.phase !== 'over' && s.plays.filter(x => x.seat === i).pop(); if (lp) q.append(el('span', 'move' + (s.last && lp.logId === s.last.logId ? ' now' : ''), D.TONE_NAME[lp.tone] + ' ' + lp.k + ' 张'));
       const bet = s.phase === 'bet' && s.bets[i], dv = S.delta && S.delta[i];
       if (s.phase === 'bet' && s.caller === i) q.append(el('span', 'chip call', '拆台'));
       if (bet) q.append(el('span', 'chip ' + (bet.side === 'fake' ? 'no' : 'yes'), bet.side === 'fake' ? '押假' : '押真'));
@@ -208,7 +211,7 @@
       return add(n, el('h3', '', '酒后真言'), ul, el('p', '', h.ending), storyEl(h));
     }
     if (e.seat < 0) return el('div', 'ev sys', e.text);
-    const p = P(e.seat), aside = e.kind === 'say' || e.kind === 'bet', n = el('div', 'ev talk' + (aside ? ' aside' : d.ev === 'challenge' ? ' call' : ''));
+    const p = P(e.seat), aside = e.kind === 'say' || e.kind === 'bet' || e.kind === 'peek', n = el('div', 'ev talk' + (aside ? ' aside' : d.ev === 'challenge' ? ' call' : ''));
     const body = el('div'), who = el('div', 'who'); who.append(el('b', '', nameOf(e)));
     if (d.ev === 'play') {
       add(who, el('span', 'tag', D.TONE_NAME[d.tone]), el('span', 'tag k', d.k + ' 张'));
@@ -218,6 +221,11 @@
       if (!d.left) who.append(el('span', 'tag no', '手牌打光'));
     }
     if (d.ev === 'toast') who.append(el('span', 'tag k', '敬一杯，牛皮 +1' + (d.cost ? '' : '，老板请')));
+    if (d.ev === 'peek') {
+      who.append(el('span', 'tag k', '偷瞄 ' + d.targetName + '的牌'));
+      const k = S.g.peeks.find(x => x.logId === e.id), t = S.g.log.slice(0, e.id).reverse().find(x => x.data.ev === 'round').data.topic;
+      if (k && (god || e.human || e.seat === human())) add(who, el('span', 'tag ' + (G.isTrue(k.card, t) ? 'yes' : 'no'), '看到' + (G.isTrue(k.card, t) ? '真的' : '假的')), el('span', '', cardNames([k.card]) + (god ? '' : '，仅你可见')));
+    }
     if (d.ev === 'bet') who.append(el('span', 'tag ' + (d.side === 'fake' ? 'no' : 'yes'), (d.side === 'fake' ? '押假 ' : '押真 ') + d.stake + ' 枚'));
     if (d.ev === 'challenge') who.append(el('span', 'tag call', '拆台'));
     if (d.ev === 'concede') who.append(el('span', 'tag', '认了'));
@@ -241,13 +249,25 @@
   $('btnLatest').onclick = () => { S.stick = true; $('btnLatest').hidden = true; scroll(); };
 
   /* ---------- kk 的操作面板 ---------- */
+  /* 刚偷瞄过：把看到的牌一直写在面板上 */
+  function peekTip(h) {
+    const k = S.g.peek; if (!k || k.seat !== h || S.g.phase !== 'act') return '';
+    const ok = G.isTrue(k.card, S.g.topic), n = S.g.last.k - 1;
+    return '你瞄到一张「' + cardNames([k.card]) + '」，是' + (ok ? '真的。另外 ' + n + ' 张还不知道。' : '假的！现在拆台稳赢。');
+  }
+  /* 数牌：本话题的真牌你见过几张，都是你本来就知道的 */
+  function countTip(s, h) {
+    const own = s.hands[h].concat(...s.plays.filter(p => p.seat === h).map(p => p.cards)), n = own.filter(c => G.isTrue(c, s.topic)).length;
+    const said = s.plays.filter(p => p.seat !== h).reduce((a, p) => a + p.k, 0);
+    return '真牌共 11 张：你有 ' + n + '，外面 ' + (11 - n) + (said ? '；别人号称已打 ' + said + (said > 11 - n ? '，肯定有人在编！' : '') : '');
+  }
   function showPanel() {
     const box = $('panel'), h = human(), s = S.show;
     $('center').classList.remove('saying');
     if (h < 0 || over()) { box.hidden = true; return; }
     box.hidden = false; box.replaceChildren();
     const mine = !S.queue.length && (S.g.phase === 'act' || S.g.phase === 'bet') && S.g.turn === h;
-    if (!mine) S.ui = null; else if (!S.ui) S.ui = { sel: [], step: 1, tone: G.tonesOf(S.g)[0], tip: '', lines: null, pick: 0, custom: '' };
+    if (!mine) S.ui = null; else if (!S.ui) S.ui = { sel: [], step: 1, tone: G.tonesOf(S.g)[0], tip: peekTip(h), lines: null, pick: 0, custom: '' };
     const u = S.ui, tip = el('div', 'tip');
     if (mine && S.rung !== S.g.log.length) { S.rung = S.g.log.length; sound('turn'); }
     if (S.gate) {
@@ -257,9 +277,9 @@
     if (mine && u.step === 2) return sayPanel(box, u, h);
     const legal = {}; if (mine) G.legalActions(S.g, h).forEach(a => { legal[a.type] = a; });
     const betting = !!legal.bet, l = S.g.last;
-    add(tip, el('span', '', betting ? S.g.seats[S.g.caller].name + '拆了' + S.g.seats[l.seat].name + '的台（' + D.TONE_NAME[l.tone] + '，' + l.k + ' 张）。翻牌前要不要押一注？' : !mine ? (s.phase === 'act' ? '听着呢，注意口气。' : s.phase === 'bet' ? '有人拆台了，马上翻牌。' : '翻牌结算中。') : legal.concede ? '对方手牌打光了：拆台，或者认了。' : !legal.challenge ? '你来吹：选 1～3 张牌。' : '选牌接着吹，或者拆台、敬酒。'));
+    add(tip, el('span', '', betting ? S.g.seats[S.g.caller].name + '拆了' + S.g.seats[l.seat].name + '的台（' + D.TONE_NAME[l.tone] + '，' + l.k + ' 张）。翻牌前要不要押一注？' : !mine ? (s.phase === 'act' ? '听着呢，注意口气。' : s.phase === 'bet' ? '有人拆台了，马上翻牌。' : '翻牌结算中。') : legal.concede ? '对方手牌打光了：拆台，或者认了。' : !legal.challenge ? '你来吹：选 ' + legal.play.min + '～' + legal.play.max + ' 张牌。' : (legal.play.min > 1 ? '大碗：这段每手至少 2 张。' : '选牌接着吹，或者拆台、敬酒。')));
     if (mine) {
-      const b = btn('参谋', 'btn', () => { const r = A.advise(S.g, S.t, h), a = r.action; u.tip = '参谋：建议' + ({ play: '接着吹', challenge: '拆台', toast: '敬一杯', concede: '认了', bet: a.side === 'fake' ? '押假' : '押真', pass: '不押' })[a.type] + '。' + r.reason; if (a.type === 'play') u.sel = a.cards.slice(); showPanel(); });
+      const b = btn('参谋', 'btn', () => { const r = A.advise(S.g, S.t, h), a = r.action; u.tip = '参谋：建议' + ({ play: '接着吹', challenge: '拆台', toast: '敬一杯', concede: '认了', peek: '偷瞄', bet: a.side === 'fake' ? '押假' : '押真', pass: '不押' })[a.type] + '。' + r.reason; if (a.type === 'play') { u.sel = a.cards.slice(); if (r.tone) { u.tone = r.tone; u.lines = null; } } showPanel(); });
       b.dataset.key = 'H'; tip.append(b);
     }
     if (mine) tip.append(btn('替我决定', 'btn', () => { const r = A.decideFor(S.g, S.t, h); humanAct(r.action, r); }));
@@ -275,7 +295,7 @@
       }
       hand.append(n);
     });
-    add(box, tip, u && u.tip ? el('p', 'advice', u.tip) : null, hand);
+    add(box, tip, u && u.tip ? el('p', 'advice', u.tip) : null, mine && !betting ? el('p', 'count', countTip(S.g, h)) : null, hand);
     if (!mine) return;
     const acts = el('div', 'acts'), b2 = (t, sub, cls, on, fn) => { const b = btn(t, 'btn ' + cls, fn); b.append(el('small', '', sub)); b.disabled = !on; return b; };
     const key = (b, k) => { b.dataset.key = k; return b; };
@@ -286,11 +306,13 @@
     }
     const words = (intent) => T.line(intent, '_', '', { 目标: S.g.last ? S.g.seats[S.g.last.seat].name : '', 牛皮: S.g.V }, G.viewFor(S.g, h), h, Math.random);
     const simple = (type, intent) => () => { const o = words(intent); humanAct({ type, seat: h, text: o.text, tpl: o.tpl }); };
-    const fake = u.sel.some(c => !G.isTrue(c, s.topic));
-    add(acts, key(b2(!u.sel.length ? '接着吹' : fake ? '吹个牛' : '说真的', !legal.play ? '现在不行' : u.sel.length ? u.sel.length + ' 张，去挑台词' : '先选牌', u.sel.length ? 'hot' : '', legal.play && u.sel.length, () => { u.step = 2; u.lines = null; showPanel(); }), 'W'),
-      key(b2('拆台', legal.challenge ? '拆对赢 ' + legal.challenge.win + '，拆错赔 ' + legal.challenge.lose : '没有可拆的', '', legal.challenge, simple('challenge', 'call_gut')), 'C'),
-      key(legal.concede ? b2('认了', '对方得 ' + legal.concede.gain, '', true, simple('concede', 'concede')) : b2('敬一杯', legal.toast ? (legal.toast.cost ? '付 1 枚，跳过' : '老板请，跳过') : S.g.toasted[h] ? '本段敬过了' : '现在不行', '', legal.toast, simple('toast', 'toast')), 'D'));
-    box.append(acts);
+    const fake = u.sel.some(c => !G.isTrue(c, s.topic)), few = legal.play && u.sel.length && u.sel.length < legal.play.min;
+    add(acts, key(b2(!u.sel.length ? '接着吹' : fake ? '吹个牛' : '说真的', !legal.play ? '现在不行' : few ? '至少选 ' + legal.play.min + ' 张' : u.sel.length ? u.sel.length + ' 张，挑台词' : '先选牌', u.sel.length && !few ? 'hot' : '', legal.play && u.sel.length && !few, () => { u.step = 2; u.lines = null; showPanel(); }), 'W'),
+      key(b2('拆台', legal.challenge ? '赢 ' + legal.challenge.win + ' 赔 ' + legal.challenge.lose : '没得拆', '', legal.challenge, simple('challenge', 'call_gut')), 'C'),
+      key(legal.concede ? b2('认了', '对方得 ' + legal.concede.gain, '', true, simple('concede', 'concede')) : b2('敬一杯', legal.toast ? (legal.toast.cost ? '付 1 跳过' : '免费跳过') : S.g.toasted[h] ? '敬过了' : '现在不行', '', legal.toast, simple('toast', 'toast')), 'D'));
+    // 偷瞄一局只有一次：用过或没到时候也留着位置，免得按钮跳来跳去
+    if (!S.g.peeked[h]) acts.append(key(b2('偷瞄', legal.peek ? '付 ' + legal.peek.cost + ' 看一张' : '需 2 张起', '', legal.peek, simple('peek', 'peek')), 'P'));
+    acts.classList.toggle('four', acts.children.length > 3); box.append(acts);
   }
   function sayPanel(box, u, h) {
     $('center').classList.add('saying');
@@ -383,7 +405,7 @@
     b.append(el('p', 'dim', '种子：' + S.seed + (god ? '。已显示每个 AI 的决策理由。' : '')));
     shownEvents().forEach(e => {
       if (e.data.ev === 'round') { b.append(el('h3', '', e.text)); return; }
-      const d = e.data, n = el('div', 'logline', (e.seat >= 0 ? nameOf(e) + (d.ev === 'play' ? '（' + D.TONE_NAME[d.tone] + '，' + d.k + ' 张）' : d.ev === 'toast' ? '（敬酒）' : d.ev === 'challenge' ? '（拆台）' : d.ev === 'bet' ? (d.side === 'fake' ? '（押假）' : '（押真）') : '') + '：' : '') + e.text);
+      const d = e.data, n = el('div', 'logline', (e.seat >= 0 ? nameOf(e) + (d.ev === 'play' ? '（' + D.TONE_NAME[d.tone] + '，' + d.k + ' 张）' : d.ev === 'toast' ? '（敬酒）' : d.ev === 'challenge' ? '（拆台）' : d.ev === 'peek' ? '（偷瞄）' : d.ev === 'bet' ? (d.side === 'fake' ? '（押假）' : '（押真）') : '') + '：' : '') + e.text);
       if (god && S.info[e.id]) n.append(el('div', 'why', S.info[e.id].reason));
       b.append(n); if (d.ev === 'reveal') b.append(storyEl(S.g.history[d.index]));
     });
@@ -413,16 +435,23 @@
       ['实在人', best(i => n[i].plays >= 5 ? 1 - n[i].fake / n[i].plays : 0, 0.8), i => n[i].plays + ' 手里只有 ' + n[i].fake + ' 手掺假']
     ].filter(x => x[1] >= 0);
   }
+  const LEVEL = { easy: '新手', normal: '普通', hard: '高手' };
+  function badgeList(ids, fresh) {
+    return B.LIST.filter(b => !ids || ids.includes(b.id)).map(b => add(el('li', store.badges[b.id] ? 'on' : ''), el('b', '', b.name + (fresh ? '' : store.badges[b.id] > 1 ? ' ×' + store.badges[b.id] : '')), el('span', '', b.how)));
+  }
   function finish() {
     if (S.ended) return; S.ended = true; clear(); dropSave();
     const r = G.isOver(S.g), h = human(), b = $('endBody'), nm = i => S.g.seats[i].name; b.replaceChildren();
-    store.games++; if (h >= 0) { store.kkGames++; if (r.winners.includes(h)) store.kkWins++; } save();
+    store.games++; if (h >= 0) { store.kkGames++; if (r.winners.includes(h)) store.kkWins++; }
+    const got = h < 0 ? [] : B.earned(S.g, S.cfg.diff), fresh = got.filter(id => !store.badges[id]); got.forEach(id => { store.badges[id] = (store.badges[id] || 0) + 1; }); save();
     b.append(el('h2', '', '今晚的吹牛王：' + r.winners.map(nm).join('、'))); b.append(el('p', 'dim', r.reason + '。'));
     const ol = el('ol', 'final');
-    r.order.forEach(i => { const s = S.g.stats[i]; ol.append(add(el('li', r.winners.includes(i) ? 'win' : ''), ava(P(i)), el('span', '', nm(i)), el('span', '', r.scores[i] + ' 枚，拆对 ' + s.callWin + '，被拆穿 ' + s.busted))); });
+    r.order.forEach(i => { const s = S.g.stats[i]; ol.append(add(el('li', r.winners.includes(i) ? 'win' : ''), ava(P(i)), el('span', '', nm(i) + (S.cfg.diff === 'mix' && i !== h ? '（' + LEVEL[S.t.mem[i].difficulty] + '）' : '')), el('span', '', r.scores[i] + ' 枚，拆对 ' + s.callWin + '，被拆穿 ' + s.busted))); });
     b.append(ol);
+    if (fresh.length) { b.append(el('h3', '', '新徽章')); b.append(add(el('ul', 'badges'), ...badgeList(fresh, true))); }
     if (h >= 0) { b.append(el('h3', '', '你的破绽')); leak(h).forEach(t => b.append(el('p', '', t))); }
     const aw = awards(); if (aw.length) { b.append(el('h3', '', '今晚的称号')); const ul = el('ul', 'awards'); aw.forEach(([t, i, f]) => ul.append(add(el('li'), el('b', '', t), el('span', '', nm(i) + '：' + f(i))))); b.append(ul); }
+    const tn = B.turning(S.g); if (tn) { b.append(el('h3', '', '今晚的转折')); b.append(el('p', '', '第 ' + tn.round + ' 段，' + nm(tn.seat) + '一口气' + (tn.d > 0 ? '进账 ' : '赔掉 ') + Math.abs(tn.d) + ' 枚，' + (tn.from === tn.to ? '名次还是第 ' + tn.to : '从第 ' + tn.from + ' 名' + (tn.to < tn.from ? '冲到' : '掉到') + '第 ' + tn.to) + ' 名。')); }
     const big = S.g.history.slice().sort((x, y) => y.result.V - x.result.V)[0];
     b.append(el('h3', '', '今晚最大的牛：牛皮值 ' + big.result.V)); b.append(storyEl(big));
     $('auto1').checked = store.auto; renderControls(); $('dlgEnd').showModal(); countdown(8);
@@ -436,12 +465,12 @@
   const again = () => start(Object.assign({}, S.cfg, { seed: '', seat: human() }));
 
   $('helpBody').innerHTML = '<p>见闻牌 32 张：海里、山里、公司、灵异各 7 张，亲身经历 4 张（永远算真）。每人 20 枚瓶盖，一局 10 个段子，每段重新发 5 张牌，并定下一个话题。</p>' +
-    '<h3>轮到你时，三选一</h3><ul><li><b>接着吹</b>：扣着打出 1～3 张，说它们全是本话题，可真可假。牛皮值加上张数。同时要选一种语气，所有人都会记住。</li><li><b>拆台</b>：翻开上一手的牌。翻牌之前，没参与的三个人可以各押 2 枚瓶盖，猜真还是假，和老板结算。</li><li><b>敬一杯</b>：付 1 枚瓶盖跳过，牛皮值加 1，每段一次。</li></ul>' +
+    '<h3>轮到你时，三选一</h3><ul><li><b>接着吹</b>：扣着打出 1～3 张，说它们全是本话题，可真可假。牛皮值加上张数。同时要选一种语气，所有人都会记住。</li><li><b>拆台</b>：翻开上一手的牌。翻牌之前，没参与的三个人可以各押 2 枚瓶盖，猜真还是假，和老板结算。</li><li><b>敬一杯</b>：付 1 枚瓶盖跳过，牛皮值加 1，每段一次。</li></ul><h3>偷瞄：每局一次</h3><p>上一手打了 2 张以上时，可以付 ' + D.PEEK + ' 枚瓶盖，随机看其中一张。大家知道你看了，但不知道看到什么；看完仍然轮到你。看过再拆台，旁席就不能押注了。</p>' +
     '<h3>结算（V 是牛皮值）</h3><ul><li>翻出假牌：吹牛的付给拆台的 V 枚。</li><li>全是真的：拆台的付给对方 V 的一半，向上取整。</li><li>有人打光手牌，下一位只能拆台或认了。认了，打光的人从老板那里得 V + ' + D.PERFECT_BONUS + ' 枚。</li></ul><p>输的人起头下一段；认了的话，由打光者的下一位起头。瓶盖可以欠成负数。</p>' +
-    '<h3>特别段</h3><ul><li>第 4、7 段随机一种：<b>满上</b>（牛皮值从 3 开始）、<b>老板请酒</b>（敬酒免费）、<b>忌口</b>（有一种语气不能用）。</li><li>第 10 段<b>压轴</b>：输赢和押注全部翻倍，落后也能翻盘。</li></ul>' +
+    '<h3>特别段</h3><ul><li>第 4、7 段随机一种：<b>满上</b>（牛皮值从 3 开始）、<b>老板请酒</b>（敬酒免费）、<b>忌口</b>（有一种语气不能用）、<b>大碗</b>（每手至少 2 张）。</li><li>第 10 段<b>压轴</b>：输赢和押注全部翻倍，落后也能翻盘。</li></ul>' +
     '<h3>怎么听出假话</h3><p>每个人说真话和说假话时，爱用的语气不一样，而且每局都会变。每段结束有“酒后真言”，公开所有打出的牌，小本子会自动记下来。AI 也在记你的：不光记语气，还记你打几张牌、牛皮多大时爱编。拿不准可以点“参谋”。</p>' +
     '<h3>观战与入座</h3><p>随时点顶上的“上桌”，或者直接点任意座位就能接管；再点自己的座位可以离席。中途关掉页面，下次打开能接着打。只观战时可切到“上帝”视角，看到手牌、真假和 AI 的想法。</p>' +
-    '<h3>快捷键</h3><p>空格暂停；1～5 选牌或选语气；W 接着吹 / 确认；C 拆台；D 敬酒或认了；H 参谋；押注时 Z 真、J 假、X 不押；挑台词时 R 换一批、X 返回。</p>';
+    '<h3>快捷键</h3><p>空格暂停；1～5 选牌或选语气；W 接着吹 / 确认；C 拆台；D 敬酒或认了；P 偷瞄；H 参谋；押注时 Z 真、J 假、X 不押；挑台词时 R 换一批、X 返回。</p>';
 
   function open(id) { clear(); S.hold = true; if (id === 'dlgLog') buildLog(); if (!$(id).open) $(id).showModal(); }
   document.querySelectorAll('[data-open]').forEach(b => { b.onclick = () => open(b.dataset.open); });
@@ -478,6 +507,7 @@
     $('diff').value = store.diff; $('auto0').checked = !!store.auto; $('seed').value = '';
     const sv = loadSave(), kk = sv && sv.g.seats.some(x => x.human); $('btnResume').hidden = !sv; if (sv) $('btnResume').textContent = '接着上一局（第 ' + sv.g.round + ' 段，' + (kk ? 'kk 在座' : '观战') + '）';
     $('career').textContent = store.games ? '这台设备上打过 ' + store.games + ' 局' + (store.kkGames ? '，kk 上桌 ' + store.kkGames + ' 局，当过 ' + store.kkWins + ' 次吹牛王。' : '。') : '';
+    const n = B.LIST.filter(b => store.badges[b.id]).length; $('badgeBox').hidden = !store.games; $('badgeBox').firstElementChild.textContent = '徽章 ' + n + ' / ' + B.LIST.length; $('badges').replaceChildren(...badgeList());
   }
   $('btnResume').onclick = () => { const x = loadSave(); if (x) resume(x); else buildHome(); };
   $('setup').onsubmit = e => {

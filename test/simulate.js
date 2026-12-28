@@ -1,8 +1,8 @@
 /* 无头测试：node test/simulate.js [局数=200] */
 'use strict';
 const assert = require('assert');
-['data', 'dialogue', 'game', 'ai'].forEach(f => require('../js/' + f + '.js'));
-const { data: D, game: G, ai: A, dialogue: T } = globalThis.ChuiNiu;
+['data', 'dialogue', 'game', 'ai', 'badges'].forEach(f => require('../js/' + f + '.js'));
+const { data: D, game: G, ai: A, dialogue: T, badges: B } = globalThis.ChuiNiu;
 const GAMES = Math.max(1, +process.argv[2] || 200), MAX_STEPS = 1500;
 const real = (c, topic) => G.isTrue(c, topic);
 let passed = 0;
@@ -49,7 +49,7 @@ test('四人敬酒后回到本人：只能接着吹，不能自拆；敬酒每�
 test('打光手牌：下家只能拆台或认了；认了得 V+奖励，打光者下一位起头', () => {
   let s = setup([[0, 1, 2, 3, 4], [5, 7, 8, 9, 10], [11, 12, 13, 14, 15], [16, 17, 18, 19, 20], [21, 22, 23, 24, 25]]);
   s = play(s, 0, [0, 1, 2]); s = play(s, 1, [5]); s = play(s, 2, [11]); s = play(s, 3, [16]); s = play(s, 4, [21]); s = play(s, 0, [3, 4]);
-  assert.equal(types(s, 1), 'challenge,concede'); const V = s.V; s = act(s, 1, 'concede');
+  assert.equal(types(s, 1), 'challenge,concede,peek'); const V = s.V; s = act(s, 1, 'concede');
   assert.equal(s.caps[0], 20 + V + D.PERFECT_BONUS); assert.equal(s.nextStarter, 1); assert.equal(s.house, -(V + D.PERFECT_BONUS));
 });
 test('瓶盖可以为负', () => {
@@ -84,7 +84,43 @@ test('特别段：压轴翻倍、满上从 3 起、老板请酒、忌口', () =>
     let g = G.createGame({ seed: 'tw' + i }); const t = A.createTable({ seed: i });
     while (!G.isOver(g)) { g = step(g, A.nextStep(g, t).action); if (g.twist) { seen.add(g.twist.id); assert([4, 7, 10].includes(g.round)); if (g.round === 10) assert.equal(g.mult, 2); } if (g.twist && g.twist.id === 'full') assert(g.V >= 3); if (g.twist && g.twist.id === 'ban') g.plays.forEach(p => assert.notEqual(p.tone, g.twist.tone)); }
   }
-  assert.equal(seen.size, 4);
+  assert.equal(seen.size, 5);
+});
+test('偷瞄：付 2 枚看一张，每局一次，只有自己知道；看过再拆不开盘', () => {
+  let s = setup([[0, 7, 8, 9, 10]]); s = play(s, 0, [0]); assert(!types(s, 1).includes('peek')); assert.throws(() => act(s, 1, 'peek'), /不能/);
+  s = setup([[0, 7, 8, 9, 10]]); s = step(play(s, 0, [0, 7]), { type: 'peek', seat: 1, text: '看一眼' });
+  assert.equal(s.turn, 1); assert.equal(s.caps[1], 18); assert.equal(s.house, 2); assert(!types(s, 1).includes('peek'));
+  assert([0, 7].includes(G.viewFor(s, 1).peek.card)); [0, 2, 3, 4, -1].forEach(i => { const v = G.viewFor(s, i); assert.equal(v.peek, null); assert(!('peeks' in v)); });
+  const e = s.log[s.log.length - 1]; assert.equal(e.data.ev, 'peek'); assert(!('card' in e.data));
+  const c = act(s, 1, 'challenge'); assert.equal(s.phase, 'act'); assert.equal(step(s, { type: 'challenge', seat: 1 }).phase, 'settle'); assert.equal(c.history[0].result.peeked, true);
+  s = step(s, { type: 'toast', seat: 1 }); assert.equal(step(s, { type: 'challenge', seat: 2 }).phase, 'bet');
+  s = play(s, 2, s.hands[2].slice(0, 2)); assert.equal(s.peek, null); assert(s.peeked[1]);
+});
+test('偷瞄看见假牌，任何难度都会拆；看见真牌会降低怀疑', () => {
+  ['easy', 'normal', 'hard'].forEach(difficulty => { for (let i = 0; i < 20; i++) {
+    let s = setup([[0, 7, 8, 9, 10]]); s = step(play(s, 0, [0, 7]), { type: 'peek', seat: 1 }); const t = A.createTable({ seed: i, difficulty });
+    s.peek = { seat: 1, card: 7 }; assert.equal(A.decideFor(s, t, 1).action.type, 'challenge');
+    const p = c => { s.peek = c == null ? null : { seat: 1, card: c }; return A.lieProb(G.viewFor(s, 1), t.mem[1], D.PERSONAS.bao).p; }; assert(p(0) < p(null)); assert.equal(p(7), 1);
+  } });
+});
+test('大碗：每手至少 2 张，只剩 1 张时除外', () => {
+  let s = setup([[0, 1, 2, 3, 4]]); s.twist = { id: 'big' }; assert.throws(() => play(s, 0, [0]), /至少打 2 张/); play(s, 0, [0, 1]);
+  s.hands[0] = [0]; assert.equal(G.legalActions(s, 0)[0].min, 1); play(s, 0, [0]);
+});
+test('混搭：同种子同分布，高手 2、普通 2、新手 1，座位会变', () => {
+  const lv = i => A.createTable({ seed: i, difficulty: 'mix' }).mem.map(m => m.difficulty), all = new Set();
+  for (let i = 0; i < 20; i++) { assert.deepEqual(lv(i), lv(i)); assert.equal(lv(i).slice().sort().join(), 'easy,hard,hard,normal,normal'); all.add(lv(i).join()); } assert(all.size > 5);
+});
+test('kk 代打时被拆穿，不影响原来 AI 的情绪和破绽记录', () => {
+  let s = setup([[7, 8, 9, 10, 11]]); s = step(s, { type: 'seat', seat: 0, human: true }); s = act(play(s, 0, [7, 8]), 1, 'challenge');
+  const t = A.createTable({ seed: 1 }); A.observe(t.mem[0], G.viewFor(s, 0)); assert.equal(t.mem[0].mood, '平静'); assert.equal(t.mem[0].bustRun, 0);
+  A.observe(t.mem[1], G.viewFor(s, 1)); assert.equal(t.mem[1].mood, '得意');
+});
+test('徽章：观战不发；只算 kk 亲自打的；转折取单段变化最大者', () => {
+  let s = setup([[0, 7, 8, 9, 10]]); s.V = 11; s.options.rounds = 1; s = step(s, { type: 'seat', seat: 1, human: true });
+  s = step(play(s, 0, [0, 7]), { type: 'peek', seat: 1 }); s = step(act(s, 1, 'challenge'), { type: 'next' });
+  assert.deepEqual(B.earned(s, 'hard'), ['first', 'king', 'whale', 'peek', 'master']); assert.deepEqual(B.turning(s), { round: 1, seat: 0, d: -13, from: 1, to: 5 });
+  s = JSON.parse(JSON.stringify(s)); s.history[0].human = -1; assert.deepEqual(B.earned(s, 'normal'), ['first', 'king']); s.seats[1].human = false; assert.deepEqual(B.earned(s, 'hard'), []);
 });
 test('换人不改写往事；kk 的习惯跟着 kk，不和原来的 AI 混', () => {
   let s = setup([[0, 7, 8, 9, 10]]); s = play(s, 0, [0]); s = step(s, { type: 'seat', seat: 1, human: true });
@@ -150,9 +186,9 @@ function simulate(seed, opt) {
     if (r) a = r.action;
     else {
       const seat = s.turn, legal = G.legalActions(s, seat), c = legal[Math.floor(rng() * legal.length)];
-      a = { type: c.type, seat, text: 'kk 随便说一句' }; if (c.type === 'bet') a.side = rng() < 0.5 ? 'fake' : 'true';
+      a = { type: c.type, seat, text: c.type === 'peek' ? 'kk 掀起一角瞄了瞄' : 'kk 随便说一句' }; if (c.type === 'bet') a.side = rng() < 0.5 ? 'fake' : 'true';
       if (c.type === 'play') {
-        const hand = s.hands[seat].slice(), k = 1 + Math.floor(rng() * c.max); a.cards = [];
+        const hand = s.hands[seat].slice(), k = c.min + Math.floor(rng() * (c.max - c.min + 1)); a.cards = [];
         while (a.cards.length < k) a.cards.push(hand.splice(Math.floor(rng() * hand.length), 1)[0]);
         a.tone = c.tones[Math.floor(rng() * c.tones.length)];
         const o = T.storyLine(G.viewFor(s, seat), seat, k, a.tone, rng); a.text = o.text; a.clauses = o.clauses; a.tpl = o.tpl;
