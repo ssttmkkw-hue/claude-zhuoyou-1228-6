@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1531">
+<title>吹牛大排档</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<section id="home" class="home">
+  <div class="home-in">
+    <h1 class="sign">吹牛大排档</h1>
+    <p class="lead">凌晨一点，五个人接力吹同一个牛。牛皮越吹越大，你要在它破掉之前，听出谁的口气不对。</p>
+    <form id="setup">
+      <fieldset>
+        <legend>kk 坐哪儿？</legend>
+        <div id="seatPick" class="seat-pick"></div>
+      </fieldset>
+      <div class="row2">
+        <label>AI 难度
+          <select id="diff"><option value="easy">新手</option><option value="normal">普通</option><option value="hard">高手</option></select>
+        </label>
+        <label>随机种子（可留空）
+          <input id="seed" maxlength="20" autocomplete="off" placeholder="同一种子发同样的牌">
+        </label>
+      </div>
+      <label class="check"><input type="checkbox" id="auto0"> 全 AI 对局结束后自动连播</label>
+      <div class="home-btns">
+        <button type="submit" class="btn hot">开始</button>
+        <button type="button" class="btn" data-open="dlgHelp">怎么玩</button>
+      </div>
+    </form>
+    <p id="career" class="dim"></p>
+  </div>
+</section>
+
+<div id="app" class="app" hidden>
+  <header class="top">
+    <strong class="sign small">吹牛大排档</strong>
+    <span class="grow"></span>
+    <button class="tbtn only-narrow" id="btnNotes">小本子</button>
+    <button class="tbtn" data-open="dlgHelp">怎么玩</button>
+  </header>
+  <nav class="controls" aria-label="对局控制">
+    <button class="tbtn" id="btnPause">暂停</button>
+    <button class="tbtn" id="btnStep">单步</button>
+    <select class="tbtn" id="speed" aria-label="速度">
+      <option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="0">极速</option>
+    </select>
+    <button class="tbtn" id="btnRestart">重开</button>
+    <button class="tbtn" id="btnView">悬念</button>
+    <button class="tbtn" id="btnLog">记录</button>
+  </nav>
+  <aside class="side left" aria-label="瓶盖排名"><h2>瓶盖排名</h2><ol id="rank" class="rank"></ol><p id="house" class="dim"></p></aside>
+  <main id="center" class="center">
+    <div id="table" class="table">
+      <div class="strip">
+        <div id="balloon" class="balloon" role="img">
+          <svg viewBox="0 0 100 128" aria-hidden="true"><path class="string" d="M50 104 q-8 9 0 14 t-2 10"/><g class="skin"><path class="body" d="M50 4 C80 4 92 28 92 50 C92 76 68 98 50 98 C32 98 8 76 8 50 C8 28 20 4 50 4Z"/><path class="knot" d="M50 96 l7 10 h-14z"/><path class="shine" d="M27 34 q5 -15 18 -19"/></g></svg>
+          <b id="vnum">0</b>
+        </div>
+        <div class="info"><span id="roundTxt"></span><b id="topicTxt"></b><span id="statusTxt"></span></div>
+      </div>
+      <div id="seats" class="seats"></div>
+    </div>
+    <div class="stream-wrap">
+      <div id="stream" class="stream" aria-live="polite" tabindex="0" aria-label="故事"></div>
+      <button id="btnLatest" class="btn latest" hidden>回到最新</button>
+    </div>
+    <section id="panel" class="panel" aria-label="kk 的操作" hidden></section>
+  </main>
+  <aside class="side right" aria-label="小本子"><h2>小本子</h2><div id="notes"></div></aside>
+</div>
+
+<dialog id="dlgHelp"><div class="dlg"><h2>怎么玩</h2><div id="helpBody"></div><button class="btn hot" data-close>知道了</button></div></dialog>
+<dialog id="dlgNotes"><div class="dlg"><h2>小本子</h2><div id="notes2"></div><button class="btn hot" data-close>合上</button></div></dialog>
+<dialog id="dlgLog"><div class="dlg"><h2>对局记录</h2><div id="logBody"></div><button class="btn hot" data-close>关闭</button></div></dialog>
+<dialog id="dlgAsk"><div class="dlg"><h2 id="askTitle"></h2><p id="askText"></p><div id="askBtns" class="stack"></div></div></dialog>
+<dialog id="dlgEnd"><div class="dlg"><div id="endBody"></div>
+  <label class="check"><input type="checkbox" id="auto1"> 自动连播 <span id="count" class="dim"></span></label>
+  <div class="stack"><button class="btn hot" id="btnAgain">再来一局</button><button class="btn" id="btnReview">留在桌上复盘</button><button class="btn" id="btnHome">回到开局页</button></div>
+</div></dialog>
+
+<script src="js/data.js"></script>
+<script src="js/dialogue.js"></script>
+<script src="js/game.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
