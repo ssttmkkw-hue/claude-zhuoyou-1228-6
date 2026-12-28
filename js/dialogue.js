@@ -338,6 +338,24 @@
         让我缓缓，我得翻一次身。
         老板，能先赊着吗？我快翻盘了。`)
     },
+    bet_fake: { _: L(`
+      我押假的，这口气不对。
+      假的，瓶盖搁这儿了。
+      我跟一手，赌它是编的。
+      这要是真的，我把签子吃了，押假。
+      听着像临时编的，我押假。
+      押假，我刚才看见有人手抖了。
+      我站拆台的这边，押假。
+      假的吧？我出点瓶盖凑个热闹。`) },
+    bet_true: { _: L(`
+      我押真的，这回像实话。
+      真的，拆台的要赔了。
+      我信这一手，瓶盖搁这儿。
+      押真，编的人没这么稳。
+      听着离谱，可我觉得是真的。
+      拆急了吧，我押真。
+      我站吹牛的这边，押真。
+      这手底气挺足，押真的。`) },
     right: { _: L(`
       我就说吧，一听就不对劲。
       谢了{目标}，这几个瓶盖正好买串。
@@ -406,7 +424,11 @@
       const c = list.map((_, i) => pre + ':' + i).sort((x, y) => (usedAt[view.topic + x] || 0) - (usedAt[view.topic + y] || 0));
       const base = usedAt[view.topic + c[0]] || 0;
       const same = c.filter(x => (usedAt[view.topic + x] || 0) === base);
-      return same.length >= 2 ? same : c.slice(0, 3);
+      if (base < Infinity && same.length >= 2) return same;
+      // 这一档快用尽：只留本段没用过的，不够就向其他档借
+      let left = c.filter(x => usedAt[view.topic + x] !== Infinity).slice(0, 3);
+      if (left.length < 2) left = left.concat(b.up.flatMap((a, t) => a.map((_, i) => t + ':' + i)).filter(x => !left.includes(x) && usedAt[view.topic + x] !== Infinity).slice(0, 3));
+      return left.length ? left : c.slice(0, 3);
     };
     const A = first ? fresh(b.open, 'o') : fresh(b.up[tier], tier), B = fresh(b.up[first ? 0 : tier], first ? 0 : tier);
     const used = recent(view, seat), pid = view.seats[seat].human ? '' : view.seats[seat].persona;

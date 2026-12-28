@@ -28,6 +28,7 @@
         </label>
       </div>
       <label class="check"><input type="checkbox" id="auto0"> 全 AI 对局结束后自动连播</label>
+      <button type="button" class="btn resume" id="btnResume" hidden></button>
       <div class="home-btns">
         <button type="submit" class="btn hot">开始</button>
         <button type="button" class="btn" data-open="dlgHelp">怎么玩</button>
@@ -41,8 +42,9 @@
   <header class="top">
     <strong class="sign small">吹牛大排档</strong>
     <span class="grow"></span>
+    <button class="tbtn" id="btnSit">上桌</button>
     <button class="tbtn only-narrow" id="btnNotes">小本子</button>
-    <button class="tbtn" data-open="dlgHelp">怎么玩</button>
+    <button class="tbtn" data-open="dlgHelp">规则</button>
   </header>
   <nav class="controls" aria-label="对局控制">
     <button class="tbtn" id="btnPause">暂停</button>
@@ -53,6 +55,7 @@
     <button class="tbtn" id="btnRestart">重开</button>
     <button class="tbtn" id="btnView">悬念</button>
     <button class="tbtn" id="btnLog">记录</button>
+    <button class="tbtn" id="btnSound" aria-label="音效">有声</button>
   </nav>
   <aside class="side left" aria-label="瓶盖排名"><h2>瓶盖排名</h2><ol id="rank" class="rank"></ol><p id="house" class="dim"></p></aside>
   <main id="center" class="center">
@@ -62,7 +65,7 @@
           <svg viewBox="0 0 100 128" aria-hidden="true"><path class="string" d="M50 104 q-8 9 0 14 t-2 10"/><g class="skin"><path class="body" d="M50 4 C80 4 92 28 92 50 C92 76 68 98 50 98 C32 98 8 76 8 50 C8 28 20 4 50 4Z"/><path class="knot" d="M50 96 l7 10 h-14z"/><path class="shine" d="M27 34 q5 -15 18 -19"/></g></svg>
           <b id="vnum">0</b>
         </div>
-        <div class="info"><span id="roundTxt"></span><b id="topicTxt"></b><span id="statusTxt"></span></div>
+        <div class="info"><span id="roundTxt"></span><b id="topicTxt"></b><span id="twistTxt" class="twist-tag" hidden></span><span id="statusTxt"></span></div>
       </div>
       <div id="seats" class="seats"></div>
     </div>

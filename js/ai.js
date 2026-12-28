@@ -9,6 +9,10 @@
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   const sum = a => a.reduce((x, y) => x + y, 0);
 
+  const ALL = 6, bucket = v => Math.min(3, Math.floor(v / 3));
+  /* 习惯跟着人走：0～4 是各席的 AI，5 是 kk（不管坐在哪儿） */
+  const KK = 5, who = (view, i) => view.seats[i].human ? KK : i, whoPlay = p => p.human ? KK : p.seat;
+
   /* ---------- 记忆：每席一份，只由 view 更新 ---------- */
   function createMemory(seat, persona, rng, opt) {
     const jitter = a => { const b = a.map(x => x * (0.7 + 0.6 * rng())), t = sum(b); return b.map(x => x / t); };
@@ -17,9 +21,13 @@
     opt = opt || {};
     return {
       seat, own, difficulty: opt.difficulty || 'normal', learnTone: opt.learnTone !== false,
-      tone: Array.from({ length: N }, () => ({ T: [2, 2, 2, 2, 2], F: [2, 2, 2, 2, 2] })),
-      lie: Array.from({ length: N }, () => ({ n: 0, lies: 0 })),
-      call: Array.from({ length: N }, () => ({ exp: 0, did: 0 })),
+      tone: Array.from({ length: N + 1 }, () => ({ T: [2, 2, 2, 2, 2], F: [2, 2, 2, 2, 2] })),
+      lie: Array.from({ length: N + 1 }, () => ({ n: 0, lies: 0 })),
+      call: Array.from({ length: N + 1 }, () => ({ exp: 0, did: 0 })),
+      peers: opt.peers || [],
+      // 下注习惯：谁打几张时（0～3）、牛皮多大时（4～7）爱说谎，末位是全桌合计；以及全桌对几张牌爱拆
+      size: Array.from({ length: N + 2 }, () => Array.from({ length: 8 }, () => ({ n: 0, lies: 0, exp: 0 }))),
+      callSize: [0, 1, 2, 3].map(() => ({ exp: 0, did: 0 })),
       mood: '平静', idle: 0, seenHist: 0, seenLog: 0, bustTone: null, bustRun: 0
     };
   }
@@ -30,16 +38,19 @@
     for (; mem.seenLog < view.log.length; mem.seenLog++) {
       const e = view.log[mem.seenLog], d = e.data;
       if (e.kind !== 'action' || d.lastSeat < 0 || d.lastSeat === e.seat || d.ev === 'concede') continue;
-      const c = mem.call[e.seat]; c.exp += baseCall(d.lastK, d.vBefore); if (d.ev === 'challenge') c.did++;
+      const c = mem.call[e.human ? KK : e.seat]; const z = mem.callSize[d.lastK], x = baseCall(d.lastK, d.vBefore);
+      c.exp += x; z.exp += x; if (d.ev === 'challenge') { c.did++; z.did++; }
     }
     for (; mem.seenHist < view.history.length; mem.seenHist++) {
       const h = view.history[mem.seenHist], r = h.result, me = mem.seat;
       h.plays.forEach((p, i) => {
         const real = p.cards.every(c => G.isTrue(c, h.topic));
-        mem.tone[p.seat][real ? 'T' : 'F'][D.TONES.indexOf(p.tone)]++;
+        mem.tone[whoPlay(p)][real ? 'T' : 'F'][D.TONES.indexOf(p.tone)]++;
+        const guess = 1 - atLeast(32, 11, p.handBefore, p.k) * 0.88;
+        [whoPlay(p), ALL].forEach(w => [p.k, 4 + bucket(p.vBefore)].forEach(x => { const z = mem.size[w][x]; z.n++; z.exp += guess; if (!real) z.lies++; }));
         // 只有能证明其当时握有真牌，才算“主动说谎”的证据
         const could = h.plays.slice(i).some(q => q.seat === p.seat && q.cards.some(c => G.isTrue(c, h.topic)));
-        if (could) { mem.lie[p.seat].n++; if (!real) mem.lie[p.seat].lies++; }
+        if (could) { const q = mem.lie[whoPlay(p)]; q.n++; if (!real) q.lies++; }
       });
       if (r.kind === 'bust' && r.liar === me) {
         const t = h.plays[h.plays.length - 1].tone;
@@ -61,6 +72,15 @@
     return p / C(total, n);
   }
 
+  /* 下注证据：按公开记录，这个人（和全桌）在这个张数、这个牛皮大小时说谎的胜算，是牌面推算的多少倍。
+     高手之间互相知道套路：牛皮小时垫假牌，牛皮大了才亮真货，所以对高手另有起点 */
+  const PEER = [[1, 3, 1, 0.3], [1, 0.8, 0.4, 0.2], [1, 0.4, 0.3, 0.2], [1, 0.4, 0.4, 0.4]];
+  function sizeOdds(mem, w, k, v) {
+    const f = (z, c) => ((z.lies + c) / (z.n - z.lies + c)) / ((z.exp + c) / (z.n - z.exp + c)), b = bucket(v);
+    const base = mem.difficulty === 'hard' && mem.peers[w] === 'hard' ? PEER[b][k] : 1, c = base === 1 ? 3 : 8;
+    return clamp(base * Math.sqrt(f(mem.size[ALL][k], c) * f(mem.size[w][k], c)) * Math.sqrt(f(mem.size[ALL][4 + b], c) * f(mem.size[w][4 + b], c)), 0.08, 8);
+  }
+
   function myTrueCount(view) {
     const all = view.hand.slice();
     view.plays.forEach(p => { if (p.seat === view.me) all.push(...p.cards); });
@@ -69,14 +89,103 @@
 
   function lieProb(view, mem, persona) {
     const l = view.last; if (!l) return null;
-    const m = myTrueCount(view), P = atLeast(27, 11 - m, l.handBefore, l.k), q = mem.lie[l.seat];
+    const m = myTrueCount(view), P = atLeast(27, 11 - m, l.handBefore, l.k), q = mem.lie[who(view, l.seat)];
     const lieRate = (1 + q.lies) / (10 + q.n);
     const prior = clamp(1 - P * (1 - lieRate), 0.02, 0.98);
-    const t = mem.tone[l.seat], i = D.TONES.indexOf(l.tone);
+    const t = mem.tone[who(view, l.seat)], i = D.TONES.indexOf(l.tone);
     let lr = 1;
     if (mem.learnTone) lr = clamp(Math.pow((t.F[i] / sum(t.F)) / (t.T[i] / sum(t.T)), persona.learn), 0.33, 3);
-    const odds = prior / (1 - prior) * lr;
-    return { p: odds / (1 + odds), prior, lr, m };
+    const size = mem.difficulty === 'easy' ? 1 : sizeOdds(mem, who(view, l.seat), l.k, l.vBefore);
+    const odds = prior / (1 - prior) * lr * size;
+    return { p: odds / (1 + odds), prior, lr, size, m };
+  }
+
+  /* ---------- 高手：抽样可能的牌局，再把每个候选行动往下推演 ----------
+     只用公开信息、自己的手牌和自己的记忆。牌只分“真 / 假”两种，所以很快。 */
+  const WORLDS = 240, TRUST = 0.8, MIX = 0.5, memo = {};
+  const chance = (good, n, k) => { const key = good * 100 + n * 10 + k; return memo[key] != null ? memo[key] : (memo[key] = atLeast(27, good, n, k)); };
+  const lieRateOf = (mem, w) => (1 + mem.lie[w].lies) / (10 + mem.lie[w].n);
+
+  function sampleWorlds(view, mem, rng, count) {
+    const me = view.me, m = myTrueCount(view), ids = [0, 1, 2, 3, 4].map(i => who(view, i)), out = [];
+    const like = ids.map(w => { const t = mem.tone[w], a = sum(t.F), b = sum(t.T); return { F: t.F.map(x => x / a), T: t.T.map(x => x / b) }; });
+    const mine = view.hand.filter(c => G.isTrue(c, view.topic)).length;
+    const size = view.plays.map(p => p.seat === me ? 1 : sizeOdds(mem, ids[p.seat], p.k, p.vBefore));
+    for (let n = 0; n < count; n++) {
+      let good = 11 - m, total = 27, w = 1, fake = false;
+      const t = [0, 0, 0, 0, 0], b = [0, 0, 0, 0, 0], all = [0, 0, 0, 0, 0];
+      for (let i = 0; i < N; i++) if (i !== me) for (let j = 0; j < D.HAND; j++) { if (rng() * total < good) { good--; t[i]++; } else b[i]++; total--; }
+      for (let i = 0; i < N; i++) all[i] = t[i];
+      t[me] = mine; b[me] = view.hand.length - mine; all[me] = m;
+      for (let j = 0; j < view.plays.length; j++) {
+        const p = view.plays[j], i = p.seat; if (i === me) continue;
+        const lo = Math.max(1, p.k - t[i]), hi = Math.min(p.k, b[i]);
+        const lie = hi > 0 && (t[i] < p.k || rng() < lieRateOf(mem, ids[i]));
+        const f = lie ? lo + Math.floor(rng() * (hi - lo + 1)) : 0;
+        if (mem.learnTone) w *= Math.pow(like[i][lie ? 'F' : 'T'][D.TONES.indexOf(p.tone)] * 5, TRUST);
+        if (lie) w *= size[j];
+        t[i] -= p.k - f; b[i] -= f; fake = lie;
+      }
+      out.push({ w, t, b, all, fake });
+    }
+    return out;
+  }
+
+  /* 从世界 wd 出发执行 cand，按“普通玩家”的打法推到翻牌，返回各席瓶盖变化 */
+  function rollout(view, mem, wd, cand, ids, rng, d, odds) {
+    const me = view.me, mult = view.mult || 1, t = wd.t.slice(), b = wd.b.slice(), sip = view.toasted.slice();
+    let V = view.V, turn = me, last = view.last ? { seat: view.last.seat, k: view.last.k, hb: view.last.handBefore, vb: view.last.vBefore, fake: wd.fake } : null, move = cand;
+    d.fill(0);
+    for (let n = 0; n < 60; n++) {
+      const own = last && last.seat === turn, empty = last && !own && t[last.seat] + b[last.seat] === 0;
+      let type = move && move.type, k = 0, f = 0;
+      if (!type) {
+        type = 'play';
+        if (last && !own) {
+          const P = chance(Math.max(0, 11 - wd.all[turn]), last.hb, last.k), q0 = 1 - P * (1 - lieRateOf(mem, ids[last.seat])), o = q0 / (1.0001 - q0) * odds[last.seat][bucket(last.vb)][last.k], p = o / (1 + o);
+          const u = p * V - (1 - p) * Math.ceil(V / 2) - WAIT * Math.max(0, 7 - V), c = mem.call[ids[turn]], z = mem.callSize[last.k];
+          const q = clamp((c.did + 3) / (c.exp + 3), 0.6, 1.6) * clamp((z.did + 3) / (z.exp + 3), 0.3, 1.8) / (1 + Math.exp(-u / (1 + 0.2 * V)));
+          if (rng() < (empty ? Math.max(q, 0.6) : q * 0.8)) type = 'challenge';
+          else if (empty) type = 'concede';
+          else if (!sip[turn] && rng() < 0.12) type = 'toast';
+        }
+      }
+      if (type === 'challenge') {
+        const l = last.seat, pay = (last.fake ? V : -Math.ceil(V / 2)) * mult; d[turn] += pay; d[l] -= pay; return d;
+      }
+      if (type === 'concede') { d[last.seat] += (V + view.bonus) * mult; return d; }
+      if (type === 'toast') { d[turn] -= view.twist && view.twist.id === 'free' ? 0 : 1; V++; sip[turn] = true; turn = (turn + 1) % N; move = null; continue; }
+      if (move) { k = move.k; f = move.f; } else {
+        const h = t[turn] + b[turn], x = rng(); k = Math.min(h, x < 0.6 ? 1 : x < 0.87 ? 2 : 3);
+        if (t[turn] && k > t[turn] && rng() < 0.7) k = t[turn];
+        if (t[turn] < k || (b[turn] && rng() < lieRateOf(mem, ids[turn]))) { const lo = Math.max(1, k - t[turn]), hi = Math.min(k, b[turn]); f = lo + Math.floor(rng() * (hi - lo + 1)); }
+      }
+      last = { seat: turn, k, hb: t[turn] + b[turn], vb: V, fake: f > 0 }; t[turn] -= k - f; b[turn] -= f; V += k; turn = (turn + 1) % N; move = null;
+    }
+    return d;
+  }
+
+  /* 给每个候选行动打分：平时看净赚多少，最后一段看能不能当上吹牛王 */
+  function searchValues(view, mem, cands, rng) {
+    const me = view.me, worlds = sampleWorlds(view, mem, rng, WORLDS), ids = [0, 1, 2, 3, 4].map(i => who(view, i)), d = [0, 0, 0, 0, 0];
+    const odds = ids.map(w => [0, 1, 2, 3].map(b => [0, 1, 2, 3].map(k => k ? sizeOdds(mem, w, k, b * 3) : 1)));
+    const final = view.round >= view.rounds, val = cands.map(() => 0); let W = 0, F = 0;
+    for (const wd of worlds) {
+      W += wd.w; if (wd.fake) F += wd.w;
+      cands.forEach((c, i) => {
+        rollout(view, mem, wd, c, ids, rng, d, odds);
+        let u = d[me] - (sum(d) - d[me]) / 4;
+        if (final) { let top = -Infinity; for (let j = 0; j < N; j++) if (j !== me) top = Math.max(top, view.caps[j] + d[j]); const g = view.caps[me] + d[me] - top; u = 0.25 * u + (g > 0 ? 14 : g === 0 ? 7 : 0); }
+        val[i] += wd.w * u;
+      });
+    }
+    return { val: val.map(x => x / W), p: F / W };
+  }
+
+  /* 高手的语气：说真话和说假话的习惯互相掺三成，破绽变小但没有消失 */
+  function disguise(mem, lying) {
+    const a = lying ? mem.own.F : mem.own.T, b = lying ? mem.own.T : mem.own.F;
+    return a.map((x, i) => 0.7 * x + 0.3 * b[i]);
   }
 
   function softmax(cands, temp, rng) {
@@ -89,9 +198,20 @@
   }
   const sample = (dist, rng) => { let r = rng(); for (let i = 0; i < dist.length; i++) if ((r -= dist[i]) <= 0) return i; return dist.length - 1; };
 
+  /* 旁席押注：有把握才押，新手常凭感觉 */
+  function decideBet(view, mem, persona, rng) {
+    const me = view.me, est = lieProb(view, mem, persona), stake = view.legal[0].stake;
+    const p = clamp(est.p + (mem.difficulty === 'easy' ? (rng() - 0.5) * 0.6 : 0), 0, 1), sure = Math.abs(p - 0.5);
+    const say = '估计这手有 ' + Math.round(est.p * 100) + '% 是假的';
+    if (sure < 0.08 + persona.threshold * 0.02) return { action: { type: 'pass', seat: me }, reason: say + '，拿不准，不押。', p: est.p };
+    const side = p > 0.5 ? 'fake' : 'true', o = T.line('bet_' + side, persona.id, mem.mood, {}, view, me, rng);
+    return { action: { type: 'bet', seat: me, side, text: o.text, tpl: o.tpl }, reason: say + '，押' + (side === 'fake' ? '假' : '真') + ' ' + stake + ' 枚。', p: est.p };
+  }
+
   /* 唯一决策入口：只看 view 与自己的 memory */
   function decide(view, mem, persona, rng) {
     observe(mem, view);
+    if (view.phase === 'bet' && view.legal.length) return decideBet(view, mem, persona, rng);
     const me = view.me, V = view.V, legal = {}; view.legal.forEach(a => { legal[a.type] = a; });
     if (!view.legal.length) throw new Error('没有轮到该座位');
     const est = lieProb(view, mem, persona), cands = [], pct = x => Math.round(x * 100) + '%';
@@ -108,7 +228,7 @@
     if (legal.concede) cands.push({ type: 'concede', u: -(V + view.bonus) / 4 });
     if (legal.play) {
       const good = view.hand.filter(c => G.isTrue(c, view.topic)), bad = view.hand.filter(c => !G.isTrue(c, view.topic));
-      const nxt = mem.call[(me + 1) % N], adj = clamp((nxt.did + 3) / (nxt.exp + 3), 0.5, 1.8);
+      const nxt = mem.call[who(view, (me + 1) % N)], adj = clamp((nxt.did + 3) / (nxt.exp + 3), 0.5, 1.8);
       const wantLie = good.length > 0 && bad.length > 0 && rng() < persona.lie * (mem.mood === '焦虑' ? 1.15 : 1);
       for (let k = 1; k <= legal.play.max; k++) for (let f = 0; f <= k; f++) {
         const t = k - f; if (t > good.length || f > bad.length) continue;
@@ -121,13 +241,24 @@
         cands.push({ type: 'play', u, k, f, c, good, bad });
       }
     }
-    const ch = softmax(cands, TEMP[mem.difficulty] || 0.6, rng);
+    let ch;
+    if (mem.difficulty === 'hard' && cands.length > 1) {
+      const o = searchValues(view, mem, cands, rng);
+      cands.forEach((c, i) => {
+        // 末项是混合策略的随机量，免得套路被摸透；人格只作微调：阿坤手快、大彭爱喝、老秦爱吹
+        c.u = o.val[i] - (c.type === 'challenge' ? persona.threshold * 0.3 : 0) + (c.type === 'toast' ? persona.toast * 0.5 : 0) + (c.f ? persona.lie : 0) - Math.log(-Math.log(rng() * 0.9998 + 0.0001)) * MIX;
+      });
+      ch = cands.reduce((a, b) => b.u > a.u ? b : a);
+    } else ch = softmax(cands, TEMP[mem.difficulty] || 0.6, rng);
     let action = { type: ch.type, seat: me }, reason, o, bluff = false;
 
     if (ch.type === 'play') {
       const take = (a, n) => { const b = a.slice(), r = []; while (r.length < n) r.push(b.splice(Math.floor(rng() * b.length), 1)[0]); return r; };
       const lying = ch.f > 0; let dist = lying ? mem.own.F : mem.own.T, mask = false;
       if (mem.difficulty === 'hard' && mem.bustRun >= 2 && rng() < 0.3) { dist = lying ? mem.own.T : mem.own.F; mask = true; }
+      if (mem.difficulty === 'hard' && !mask) dist = disguise(mem, lying);
+      // 被“忌口”的语气不能用，其余按比例分摊
+      dist = dist.map((x, i) => legal.play.tones.includes(D.TONES[i]) ? x : 0); const all = sum(dist); dist = dist.map(x => x / all);
       const tone = D.TONES[sample(dist, rng)];
       o = T.storyLine(view, me, ch.k, tone, rng);
       Object.assign(action, { cards: take(ch.good, ch.k - ch.f).concat(take(ch.bad, ch.f)).sort((a, b) => a - b), tone, clauses: o.clauses });
@@ -138,7 +269,7 @@
       let intent = ch.type;
       if (ch.type === 'challenge') {
         // 引用语气必须对应真实的已公开记录
-        const past = []; view.history.forEach(h => h.plays.forEach(p => { if (p.seat === l.seat && p.tone === l.tone && !p.cards.every(c => G.isTrue(c, h.topic))) past.push(h.round); }));
+        const past = []; view.history.forEach(h => h.plays.forEach(p => { if (whoPlay(p) === whoPlay(l) && p.tone === l.tone && !p.cards.every(c => G.isTrue(c, h.topic))) past.push(h.round); }));
         if (est.lr > 1.05 && past.length) { intent = 'call_tone'; slots.段 = past[past.length - 1]; slots.语气 = D.TONE_NAME[l.tone]; }
         else if (est.m >= 2 && est.m + l.k >= 4) {
           intent = 'call_count'; let say = est.m;
@@ -146,8 +277,8 @@
           slots.数字 = T.cn(say);
         } else if (legal.concede) intent = 'call_empty';
         else intent = V >= 8 && rng() < 0.5 ? 'call_big' : 'call_gut';
-        reason = '估计这手有 ' + pct(est.p) + ' 是假的（牌面 ' + pct(est.prior) + '，语气' + (est.lr > 1.05 ? '更可疑' : est.lr < 0.95 ? '偏老实' : '看不出') + '），拆对赢 ' + V + '，拆错赔 ' + Math.ceil(V / 2) + (bluff ? '；报的手牌数是虚张声势' : '') + '。';
-      } else if (ch.type === 'toast') reason = '估计上一手 ' + pct(est.p) + ' 是假的，拿不准，花 1 枚瓶盖躲一轮。';
+        reason = '估计这手有 ' + pct(est.p) + ' 是假的（牌面 ' + pct(est.prior) + '，语气' + (est.lr > 1.05 ? '更可疑' : est.lr < 0.95 ? '偏老实' : '看不出') + '），拆对赢 ' + legal.challenge.win + '，拆错赔 ' + legal.challenge.lose + (bluff ? '；报的手牌数是虚张声势' : '') + '。';
+      } else if (ch.type === 'toast') reason = '估计上一手 ' + pct(est.p) + ' 是假的，拿不准，' + (legal.toast.cost ? '花 1 枚瓶盖' : '反正老板请，') + '躲一轮。';
       else reason = '估计只有 ' + pct(est.p) + ' 是假的，拆台不划算，认了。';
       o = T.line(intent, persona.id, mem.mood, slots, view, me, rng);
     }
@@ -160,7 +291,8 @@
     opt = opt || {};
     const t = { rngState: G.hashSeed('ai:' + opt.seed), handled: 0, queue: [] };
     t.rng = () => G.nextRandom(t, 'rngState');
-    t.mem = D.SEAT_ORDER.map((p, i) => createMemory(i, D.PERSONAS[(opt.seats && opt.seats[i].persona) || p], t.rng, { difficulty: opt.difficulty, learnTone: !(opt.noLearn && opt.noLearn.includes(i)) }));
+    const level = i => (opt.seats && opt.seats[i].difficulty) || opt.difficulty || 'normal', peers = [0, 1, 2, 3, 4].map(level);
+    t.mem = D.SEAT_ORDER.map((p, i) => createMemory(i, D.PERSONAS[(opt.seats && opt.seats[i].persona) || p], t.rng, { peers, difficulty: level(i), learnTone: !(opt.noLearn && opt.noLearn.includes(i)) }));
     return t;
   }
   const personaOf = (s, i) => D.PERSONAS[s.seats[i].persona];
@@ -195,5 +327,12 @@
   }
   const decideFor = (s, t, seat) => decide(G.viewFor(s, seat), t.mem[seat], personaOf(s, seat), t.rng);
 
-  NS.ai = { decide, createMemory, observe, lieProb, atLeast, createTable, nextStep, decideFor };
+  /* 参谋：按高手的算法给 kk 出主意。用记忆的副本和独立随机数，不影响牌局 */
+  function advise(s, t, seat) {
+    const mem = JSON.parse(JSON.stringify(t.mem[seat])), h = { r: G.hashSeed('advise:' + s.log.length + ':' + s.seed) };
+    mem.difficulty = 'hard';
+    return decide(G.viewFor(s, seat), mem, { id: '_', threshold: 0, lie: 0, learn: 1, toast: 0 }, () => G.nextRandom(h, 'r'));
+  }
+
+  NS.ai = { advise, decide, createMemory, observe, lieProb, atLeast, createTable, nextStep, decideFor };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -22,7 +22,9 @@
   const isTrue = (cardId, topic) => { const t = D.CARDS[cardId].topic; return t === topic || t === 'wild'; };
 
   function push(s, e) {
-    s.log.push(Object.assign({ id: s.log.length + 1, round: s.round, phase: s.phase, seat: -1, kind: 'system', text: '', data: {}, visibleTo: 'all' }, e));
+    // name / human 记下“当时是谁说的”，之后换人也不会改写往事
+    const x = e.seat >= 0 ? { name: s.seats[e.seat].name, human: s.seats[e.seat].human } : {};
+    s.log.push(Object.assign({ id: s.log.length + 1, round: s.round, phase: s.phase, seat: -1, kind: 'system', text: '', data: {}, visibleTo: 'all' }, x, e));
   }
 
   function createGame(cfg) {
@@ -34,11 +36,11 @@
     const o = cfg.options || {};
     const s = {
       seed: cfg.seed == null ? 1 : cfg.seed, rngState: hashSeed(cfg.seed == null ? 1 : cfg.seed),
-      options: { rounds: o.rounds || D.ROUNDS, bonus: o.bonus == null ? D.PERFECT_BONUS : o.bonus },
+      options: { rounds: o.rounds || D.ROUNDS, bonus: o.bonus == null ? D.PERFECT_BONUS : o.bonus, bets: o.bets !== false, twists: o.twists !== false },
       seats, phase: 'act', round: 0, turn: 0, starter: 0, nextStarter: 0,
       topic: null, story: null, V: 0, hands: [], rest: [], caps: seats.map(() => D.START_CAPS), house: 0,
-      last: null, toasted: [], plays: [], history: [],
-      stats: seats.map(() => ({ callWin: 0, callLose: 0, busted: 0, solid: 0, perfect: 0, toasts: 0 })), log: []
+      last: null, toasted: [], plays: [], history: [], twist: null, mult: 1, caller: -1, bets: [],
+      stats: seats.map(() => ({ callWin: 0, callLose: 0, busted: 0, solid: 0, perfect: 0, toasts: 0, betWin: 0, betLose: 0 })), log: []
     };
     s.nextStarter = Math.floor(rnd(s) * N);
     deal(s);
@@ -46,7 +48,7 @@
   }
 
   function deal(s) {
-    s.round++; s.phase = 'act'; s.V = 0; s.last = null; s.plays = []; s.toasted = s.seats.map(() => false);
+    s.round++; s.phase = 'act'; s.V = 0; s.twist = null; s.mult = 1; s.caller = -1; s.bets = s.seats.map(() => null); s.last = null; s.plays = []; s.toasted = s.seats.map(() => false);
     s.starter = s.turn = s.nextStarter;
     const deck = D.CARDS.map(c => c.id);
     for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(rnd(s) * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
@@ -55,22 +57,38 @@
     s.topic = pick(s, D.TOPICS);
     const b = D.STORIES[s.topic];
     s.story = { hero: pick(s, b.hero), place: pick(s, b.place), item: pick(s, b.item), num: pick(s, D.NUMS) };
+    let extra = '';
+    if (s.options.twists) {
+      if (s.round === s.options.rounds) s.twist = { id: 'double' };
+      else if (D.TWIST_ROUNDS.includes(s.round)) s.twist = { id: pick(s, D.TWIST_POOL) };
+      if (s.twist) {
+        if (s.twist.id === 'double') s.mult = 2;
+        if (s.twist.id === 'full') s.V = D.FULL_V;
+        if (s.twist.id === 'ban') s.twist.tone = pick(s, D.TONES);
+        extra = twistText(s.twist);
+      }
+    }
     push(s, {
-      kind: 'system', data: { ev: 'round', topic: s.topic, starter: s.starter },
-      text: '第 ' + s.round + ' 段，老板点题：' + D.TOPIC_NAME[s.topic] + '。今晚的料是' + s.story.hero + '、' + s.story.place + '、' + s.story.item + '和数字「' + s.story.num + '」。' + s.seats[s.starter].name + '起头。'
+      kind: 'system', data: { ev: 'round', topic: s.topic, starter: s.starter, twist: s.twist, extra },
+      text: '第 ' + s.round + ' 段，老板点题：' + D.TOPIC_NAME[s.topic] + '。今晚的料是' + s.story.hero + '、' + s.story.place + '、' + s.story.item + '和数字「' + s.story.num + '」。' + s.seats[s.starter].name + '起头。' + (extra ? '【' + D.TWISTS[s.twist.id].name + '】' + extra : '')
     });
   }
 
+  const twistText = t => D.TWISTS[t.id].text.replace('{语气}', t.tone ? D.TONE_NAME[t.tone] : '');
+  const tonesOf = s => D.TONES.filter(t => !(s.twist && s.twist.tone === t));
+  const stakeOf = s => D.BET * s.mult;
+
   function legalActions(s, seat) {
     if (s.phase === 'settle') return seat === -1 ? [{ type: 'next' }] : [];
+    if (s.phase === 'bet' && seat === s.turn) return [{ type: 'bet', stake: stakeOf(s) }, { type: 'pass' }];
     if (s.phase !== 'act' || seat !== s.turn) return [];
     const out = [], l = s.last, own = l && l.seat === seat;
     const empty = l && !own && s.hands[l.seat].length === 0;
-    if (!empty) out.push({ type: 'play', min: 1, max: Math.min(3, s.hands[seat].length), tones: D.TONES.slice() });
+    if (!empty) out.push({ type: 'play', min: 1, max: Math.min(3, s.hands[seat].length), tones: tonesOf(s) });
     if (l && !own) {
-      out.push({ type: 'challenge', win: s.V, lose: Math.ceil(s.V / 2) });
-      if (empty) out.push({ type: 'concede', gain: s.V + s.options.bonus });
-      else if (!s.toasted[seat]) out.push({ type: 'toast', cost: 1 });
+      out.push({ type: 'challenge', win: s.V * s.mult, lose: Math.ceil(s.V / 2) * s.mult });
+      if (empty) out.push({ type: 'concede', gain: (s.V + s.options.bonus) * s.mult });
+      else if (!s.toasted[seat]) out.push({ type: 'toast', cost: s.twist && s.twist.id === 'free' ? 0 : 1 });
     }
     return out;
   }
@@ -81,7 +99,7 @@
     if (!a || typeof a !== 'object') throw new Error('行动无效');
     const s = Object.assign({}, state, {
       seats: state.seats.map(x => Object.assign({}, x)), hands: state.hands.map(h => h.slice()), caps: state.caps.slice(),
-      toasted: state.toasted.slice(), plays: state.plays.slice(), history: state.history.slice(),
+      toasted: state.toasted.slice(), plays: state.plays.slice(), history: state.history.slice(), bets: state.bets.slice(),
       stats: state.stats.map(x => Object.assign({}, x)), log: state.log.slice()
     });
     const seatOk = Number.isInteger(a.seat) && a.seat >= 0 && a.seat < N;
@@ -107,6 +125,16 @@
       return s;
     }
 
+    if (s.phase === 'bet') {                      // 旁席押注：翻牌之前猜真假，与老板结算
+      if (a.seat !== s.turn) throw new Error('还没有轮到这个座位');
+      if (a.type === 'bet') {
+        if (a.side !== 'true' && a.side !== 'fake') throw new Error('请选择押真或押假');
+        s.bets[a.seat] = { side: a.side, stake: stakeOf(s) };
+        push(s, { kind: 'bet', seat: a.seat, text: cleanText(a.text), data: { ev: 'bet', side: a.side, stake: stakeOf(s), tpl: a.tpl } });
+      } else if (a.type !== 'pass') throw new Error('翻牌之前只能押注或者不押');
+      nextBettor(s, a.seat);
+      return s;
+    }
     if (s.phase !== 'act') throw new Error('现在不能行动');
     if (a.seat !== s.turn) throw new Error('还没有轮到这个座位');
     const legal = legalActions(s, a.seat).find(x => x.type === a.type);
@@ -118,22 +146,30 @@
       if (!Array.isArray(cards) || cards.length < legal.min || cards.length > legal.max) throw new Error('每次只能打出 1～3 张牌');
       if (new Set(cards).size !== cards.length || cards.some(c => !s.hands[me].includes(c))) throw new Error('只能打出自己手里的牌');
       if (!D.TONES.includes(a.tone)) throw new Error('请选择一种语气');
+      if (!legal.tones.includes(a.tone)) throw new Error('这一段老板不让用这种语气');
       const handBefore = s.hands[me].length;
       s.hands[me] = s.hands[me].filter(c => !cards.includes(c));
       s.V += cards.length;
-      const play = { seat: me, name: s.seats[me].name, cards: cards.slice(), k: cards.length, tone: a.tone, handBefore, text: cleanText(a.text), clauses: (a.clauses || []).slice(), custom: !!a.custom, logId: s.log.length + 1 };
+      const play = { seat: me, name: s.seats[me].name, human: s.seats[me].human, cards: cards.slice(), k: cards.length, tone: a.tone, handBefore, vBefore: base.vBefore, text: cleanText(a.text), clauses: (a.clauses || []).slice(), custom: !!a.custom, logId: s.log.length + 1 };
       s.plays.push(play); s.last = play;
       push(s, { kind: 'action', seat: me, text: play.text, data: Object.assign(base, { k: play.k, tone: a.tone, V: s.V, left: s.hands[me].length, topic: s.topic, clauses: play.clauses }) });
       s.turn = (me + 1) % N;
     } else if (a.type === 'toast') {
-      s.caps[me]--; s.house++; s.V++; s.toasted[me] = true; s.stats[me].toasts++;
-      push(s, { kind: 'action', seat: me, text: cleanText(a.text), data: Object.assign(base, { V: s.V }) });
+      s.caps[me] -= legal.cost; s.house += legal.cost; s.V++; s.toasted[me] = true; s.stats[me].toasts++;
+      push(s, { kind: 'action', seat: me, text: cleanText(a.text), data: Object.assign(base, { V: s.V, cost: legal.cost }) });
       s.turn = (me + 1) % N;
     } else {
       push(s, { kind: 'action', seat: me, text: cleanText(a.text), data: base });
-      settle(s, me, a.type);
+      if (a.type === 'challenge' && s.options.bets) { s.phase = 'bet'; s.caller = me; nextBettor(s, me); }
+      else settle(s, me, a.type);
     }
     return s;
+  }
+
+  /* 从 from 的下家起，依次问没有参与这次拆台的三个人；都问过就翻牌 */
+  function nextBettor(s, from) {
+    for (let i = (from + 1) % N; i !== s.caller; i = (i + 1) % N) if (i !== s.last.seat) { s.turn = i; return; }
+    settle(s, s.caller, 'challenge');
   }
 
   function settle(s, me, type) {
@@ -143,19 +179,30 @@
     let r, text;
     if (type === 'challenge') {
       if (fake > 0) {
-        r = { kind: 'bust', from: liar, to: me, pay: s.V }; s.nextStarter = liar;
+        r = { kind: 'bust', from: liar, to: me, pay: s.V * s.mult }; s.nextStarter = liar;
         s.stats[me].callWin++; s.stats[liar].busted++;
         text = '翻开是' + shown + '，有 ' + fake + ' 张假牌！' + nm(liar) + '付给' + nm(me) + ' ' + r.pay + ' 枚瓶盖。';
       } else {
-        r = { kind: 'solid', from: me, to: liar, pay: Math.ceil(s.V / 2) }; s.nextStarter = me;
+        r = { kind: 'solid', from: me, to: liar, pay: Math.ceil(s.V / 2) * s.mult }; s.nextStarter = me;
         s.stats[me].callLose++; s.stats[liar].solid++;
         text = '翻开是' + shown + '，全是真的！' + nm(me) + '付给' + nm(liar) + ' ' + r.pay + ' 枚瓶盖。';
       }
       s.caps[r.from] -= r.pay; s.caps[r.to] += r.pay;
     } else {
-      r = { kind: 'perfect', from: -1, to: liar, pay: s.V + s.options.bonus }; s.nextStarter = (liar + 1) % N;
+      r = { kind: 'perfect', from: -1, to: liar, pay: (s.V + s.options.bonus) * s.mult }; s.nextStarter = (liar + 1) % N;
       s.caps[liar] += r.pay; s.house -= r.pay; s.stats[liar].perfect++;
       text = nm(me) + '认了！这一段圆满收场，' + nm(liar) + '从老板那里领走 ' + r.pay + ' 枚瓶盖。';
+    }
+    r.bets = [];
+    if (type === 'challenge') {
+      s.bets.forEach((b, i) => {
+        if (!b) return;
+        const win = (b.side === 'fake') === (fake > 0), d = win ? b.stake : -b.stake;
+        s.caps[i] += d; s.house -= d; s.stats[i][win ? 'betWin' : 'betLose']++;
+        r.bets.push({ seat: i, name: nm(i), side: b.side, win, stake: b.stake });
+      });
+      const say = (w, t) => { const x = r.bets.filter(b => b.win === w); return x.length ? x.map(b => b.name).join('、') + t + x[0].stake + ' 枚。' : ''; };
+      text += say(true, '押中了，各得 ') + say(false, '押错了，各赔 ');
     }
     s.phase = 'settle'; s.turn = -1;
     const slots = { 主: s.story.hero, 地: s.story.place, 物: s.story.item, 数: s.story.num };
@@ -163,7 +210,7 @@
     Object.assign(r, { liar, caller: me, V: s.V, cards: l.cards.slice(), fake });
     if (type !== 'challenge') { delete r.cards; delete r.fake; }
     push(s, { kind: 'result', text, data: Object.assign({ ev: 'result', topic: s.topic }, r) });
-    s.history.push({ round: s.round, topic: s.topic, story: s.story, starter: s.starter, plays: s.plays, result: r, ending, caps: s.caps.slice() });
+    s.history.push({ round: s.round, topic: s.topic, story: s.story, starter: s.starter, twist: s.twist, plays: s.plays, result: r, ending, caps: s.caps.slice() });
     push(s, { kind: 'result', text: '酒后真言：' + ending, data: { ev: 'reveal', index: s.history.length - 1 } });
   }
 
@@ -190,13 +237,13 @@
   function viewFor(s, seat) {
     const god = seat === 'god';
     const pub = p => {
-      const o = { seat: p.seat, k: p.k, tone: p.tone, handBefore: p.handBefore, text: p.text, logId: p.logId };
+      const o = { seat: p.seat, k: p.k, tone: p.tone, human: p.human, vBefore: p.vBefore, handBefore: p.handBefore, text: p.text, logId: p.logId };
       if (god || p.seat === seat) o.cards = p.cards.slice();
       return o;
     };
     return {
       seat, me: god ? -1 : seat, phase: s.phase, round: s.round, rounds: s.options.rounds, bonus: s.options.bonus, turn: s.turn, starter: s.starter,
-      topic: s.topic, story: s.story, V: s.V, caps: s.caps.slice(), house: s.house, seats: s.seats.map(x => Object.assign({}, x)),
+      topic: s.topic, story: s.story, V: s.V, twist: s.twist, mult: s.mult, caller: s.caller, bets: s.bets.slice(), caps: s.caps.slice(), house: s.house, seats: s.seats.map(x => Object.assign({}, x)),
       handCounts: s.hands.map(h => h.length), hand: god || seat < 0 ? [] : s.hands[seat].slice(),
       hands: god ? s.hands.map(h => h.slice()) : null, rest: god ? s.rest.slice() : null,
       last: s.last ? pub(s.last) : null, plays: s.plays.map(pub), toasted: s.toasted.slice(),
@@ -206,5 +253,5 @@
     };
   }
 
-  NS.game = { createGame, legalActions, applyAction, viewFor, isOver, isTrue, ranking, hashSeed, nextRandom: next, N };
+  NS.game = { createGame, legalActions, applyAction, viewFor, isOver, isTrue, ranking, tonesOf, hashSeed, nextRandom: next, N };
 })(typeof window !== 'undefined' ? window : globalThis);
