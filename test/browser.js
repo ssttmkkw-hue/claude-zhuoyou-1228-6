@@ -52,11 +52,11 @@ const chrome = spawn(bin, ['--headless=new', '--no-sandbox', '--disable-gpu', '-
       assert.equal(await js(`document.getElementById('panel').textContent.includes('押')`), true);
       if (!did.bet) { await fits('押注'); await shot('bet-360'); } did.bet = (did.bet || 0) + 1; await key(did.bet % 3 ? (did.bet % 2 ? 'j' : 'z') : 'x'); continue;
     }
-    if (!did.advise) { await key('h'); assert.match(await js("document.querySelector('.advice').textContent"), /建议/); await fits('参谋'); await shot('advise-360'); did.advise = 1; await js(`${S}.ui.sel = []`); }
+    if (!did.advise) { await key('h'); assert.match(await js("document.querySelector('.advice').textContent"), /建议/); await fits('参谋'); await shot('advise-360'); did.advise = 1; }
     if (n % 4 === 3) { await click('替我决定'); continue; }
     if (st.types.includes('play')) {
       const c = await js("document.querySelectorAll('[data-card][aria-pressed=true]').length"); if (!c) await key('1');
-      await key('w'); if (!did.say) { await fits('选台词'); await shot('say-360'); did.say = 1; } await key('3'); await key('w');
+      await key('w'); assert.match(await js("document.querySelector('#panel .tip').textContent"), /打出 [123] 张/); if (!did.say) { await fits('选台词'); await shot('say-360'); did.say = 1; } await key('3'); await key('w');
     } else await key('c');
   }
   assert(await js(`${S}.ended`)); assert(resumed && did.bet && did.gate); await fits('终局'); await shot('end-360');
